@@ -1299,6 +1299,40 @@ body.mview header{margin-left:-12px;margin-right:-12px;padding-left:12px;padding
 .ttver{width:100%;padding:7px 10px;border-radius:10px;border:1px solid var(--line-strong,rgba(255,255,255,.12));background:transparent;color:inherit;font:inherit;font-size:12.5px;cursor:pointer}
 .ttver option{color:#15181f}
 .ttver:focus{outline:2px solid var(--acc,#7C5CFF);outline-offset:1px}
+
+/* confidence required */
+.confneed{font-size:12.5px;color:var(--warn,#E9A13B);margin:2px 0 4px}
+.confneed.shake{animation:smxShake .32s ease}
+@keyframes smxShake{0%,100%{transform:none}25%{transform:translateX(-4px)}75%{transform:translateX(4px)}}
+#confChips.needpulse .confchip{border-color:var(--warn,#E9A13B)}
+.btn-wait{opacity:.55}
+@media (prefers-reduced-motion:reduce){.confneed.shake{animation:none}}
+/* profile sidebar */
+#profSide{position:fixed;inset:0;z-index:9000;pointer-events:none}
+#profSide .ps-scrim{position:absolute;inset:0;background:rgba(0,0,0,.45);opacity:0;transition:opacity .2s ease}
+#profSide .ps-panel{position:absolute;top:0;right:0;height:100%;width:min(360px,92vw);background:var(--panel,#0d0f15);border-left:1px solid var(--line,rgba(255,255,255,.07));box-shadow:-16px 0 40px rgba(0,0,0,.35);transform:translateX(100%);transition:transform .24s cubic-bezier(.23,1,.32,1);overflow-y:auto;padding:18px 18px 24px;display:flex;flex-direction:column;gap:12px;color:var(--text,#eef1f6)}
+#profSide.open{pointer-events:auto}
+#profSide.open .ps-scrim{opacity:1}
+#profSide.open .ps-panel{transform:none}
+@media (prefers-reduced-motion:reduce){#profSide .ps-panel,#profSide .ps-scrim{transition:none}}
+.ps-head{display:flex;gap:12px;align-items:center;padding-bottom:12px;border-bottom:1px solid var(--line,rgba(255,255,255,.07))}
+.ps-av{width:44px;height:44px;font-size:17px;flex:none}
+.ps-name{display:block;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ps-mail{font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ps-role{display:inline-block;margin-top:4px;font-size:11px;padding:2px 8px;border-radius:99px;background:var(--acc-dim,rgba(124,92,255,.15));color:var(--acc2,#9B84FF)}
+.ps-x{margin-left:auto;align-self:flex-start;background:none;border:none;color:var(--dim,#98a1b2);font-size:24px;line-height:1;cursor:pointer;padding:2px 6px}
+.ps-sec{border:1px solid var(--line,rgba(255,255,255,.07));border-radius:12px;padding:10px 12px}
+.ps-sec summary{cursor:pointer;font-weight:600;font-size:13.5px}
+.ps-sec[open] summary{margin-bottom:10px}
+.ps-lab{display:flex;flex-direction:column;gap:5px;font-size:12px;color:var(--dim,#98a1b2);margin-bottom:10px}
+.ps-lab input{width:100%;box-sizing:border-box}
+.ps-two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.ps-msg{font-size:12px;margin-top:6px;min-height:14px}
+.ps-link{text-align:left;background:none;border:1px solid var(--line,rgba(255,255,255,.07));border-radius:12px;padding:11px 12px;color:inherit;font:inherit;font-size:13.5px;font-weight:600;cursor:pointer}
+.ps-link:hover,.ps-sec summary:hover{color:var(--acc2,#9B84FF)}
+.ps-foot{margin-top:auto;padding-top:12px;border-top:1px solid var(--line,rgba(255,255,255,.07))}
+.ps-out{width:100%;padding:10px;border-radius:10px;border:1px solid rgba(229,72,77,.4);background:transparent;color:var(--bad,#E5484D);font:inherit;font-weight:600;cursor:pointer}
+.ps-out:hover{background:rgba(229,72,77,.08)}
 </style>
 </head>
 <body>
@@ -1690,6 +1724,7 @@ body.mview header{margin-left:-12px;margin-right:-12px;padding-left:12px;padding
         <div id="stemEl" style="font-size:15px;line-height:1.6;margin-bottom:14px"></div>
         <div id="choicesEl"></div>
         <div class="confrow"><span class="dim" style="min-width:120px">Confidence (1–5):</span><span id="confChips"></span></div>
+        <div id="confNeed" class="confneed hidden">Rate your confidence (1–5) to continue.</div>
         <div class="confrow"><span class="dim" style="min-width:120px">Torn between:</span><span id="tornChips"></span><span class="dim" style="font-size:11px">(tap up to 2)</span></div>
         <div class="row" style="margin-top:16px;justify-content:space-between">
           <button class="btn2" onclick="nav(-1)">← Back</button>
@@ -3725,7 +3760,7 @@ function toggleViewMode(){
 function renderNav(){
   const el = document.getElementById('navBtns');
   if(!ME){ el.innerHTML=''; return; }
-  const avatar = '<button class="avatarBtn" title="Sign out" onclick="if(confirm(\'Sign out of ScoreMaxx?\'))signOut()">'+esc(((ME.full_name||'S').trim()[0]||'S').toUpperCase())+'</button>';
+  const avatar = '<button class="avatarBtn" title="Profile" aria-label="Open profile menu" onclick="openProfile()">'+esc(((ME.full_name||'S').trim()[0]||'S').toUpperCase())+'</button>';
   if(!hasAccess()){
     el.innerHTML = viewToggleBtn()+themeToggleBtn()+'<a class="navlink" onclick="signOut()">Sign out</a>';
     return;
@@ -4025,6 +4060,77 @@ async function removeExtraTime(){
     renderHome();
   }catch(e){ if(err) err.textContent = describeError(e); }
 }
+// ---------- PROFILE SIDEBAR ----------
+async function openProfile(){
+  if(!ME) return;
+  let host = document.getElementById('profSide');
+  if(!host){
+    host = document.createElement('div'); host.id='profSide';
+    document.body.appendChild(host);
+    document.addEventListener('keydown', e=>{ if(e.key==='Escape') closeProfile(); });
+  }
+  let email = '';
+  try{ const {data} = await db.auth.getUser(); email = data?.user?.email || ''; }catch(_){}
+  let goal = null;
+  try{ const {data} = await db.from('goals').select('*').eq('student_id',ME.id).order('created_at',{ascending:false}).limit(1); goal = (data||[])[0]||null; }catch(_){}
+  const initial = esc(((ME.full_name||'S').trim()[0]||'S').toUpperCase());
+  const role = ME.role==='admin' ? 'Admin' : ME.role==='tutor' ? 'Tutor' : 'Student';
+  host.innerHTML =
+    '<div class="ps-scrim" onclick="closeProfile()"></div>'
+   +'<aside class="ps-panel" role="dialog" aria-label="Profile">'
+   +  '<div class="ps-head"><div class="avatarBtn ps-av">'+initial+'</div><div style="min-width:0"><b class="ps-name">'+esc(ME.full_name||'Your profile')+'</b><div class="dim ps-mail">'+esc(email)+'</div><span class="ps-role">'+role+'</span></div>'
+   +  '<button class="ps-x" aria-label="Close" onclick="closeProfile()">×</button></div>'
+   +  '<details class="ps-sec" open><summary>Profile information</summary>'
+   +    '<label class="ps-lab">Full name<input id="psName" value="'+esc(ME.full_name||'')+'"></label>'
+   +    '<label class="ps-lab">Email<input value="'+esc(email)+'" disabled></label>'
+   +    '<div class="ps-two"><label class="ps-lab">Target score<input id="psGoal" type="number" min="1" max="36" value="'+(goal?.target_score||'')+'" placeholder="1–36"></label>'
+   +    '<label class="ps-lab">Test date<input id="psDate" type="date" value="'+(goal?.target_date||'')+'"></label></div>'
+   +    '<button class="btn" style="width:100%" onclick="saveProfile()">Save changes</button><div id="psMsg" class="dim ps-msg"></div>'
+   +  '</details>'
+   +  '<details class="ps-sec"><summary>Change password</summary>'
+   +    '<label class="ps-lab">New password<input id="psPw1" type="password" autocomplete="new-password"></label>'
+   +    '<label class="ps-lab">Confirm new password<input id="psPw2" type="password" autocomplete="new-password"></label>'
+   +    '<button class="btn2" style="width:100%" onclick="changePassword()">Update password</button><div id="psPwMsg" class="dim ps-msg"></div>'
+   +  '</details>'
+   +  '<button class="ps-link" onclick="closeProfile();renderHome().then(()=>go(\'home\'))">My results &amp; history</button>'
+   +  '<div class="ps-foot"><button class="ps-out" onclick="if(confirm(\'Sign out of ScoreMaxx?\')){closeProfile();signOut();}">Sign out</button></div>'
+   +'</aside>';
+  requestAnimationFrame(()=>host.classList.add('open'));
+  setTimeout(()=>{ const n=document.getElementById('psName'); if(n) n.focus(); }, 220);
+}
+function closeProfile(){ const h=document.getElementById('profSide'); if(h) h.classList.remove('open'); }
+async function saveProfile(){
+  const msg=document.getElementById('psMsg'); msg.textContent='Saving…';
+  try{
+    const name=(document.getElementById('psName').value||'').trim();
+    if(name && name!==ME.full_name){
+      const {error}=await db.from('profiles').update({full_name:name}).eq('id',ME.id);
+      if(error) throw error;
+      ME.full_name=name;
+    }
+    const sc=parseInt(document.getElementById('psGoal').value);
+    const dt=document.getElementById('psDate').value||null;
+    if(document.getElementById('psGoal').value!==''){
+      if(!(sc>=1 && sc<=36)) throw new Error('Target score must be between 1 and 36.');
+      const {error}=await db.from('goals').insert({student_id:ME.id, target_score:sc, target_date:dt});
+      if(error) throw error;
+    }
+    msg.textContent='Saved.'; renderNav(); toast('Profile saved');
+  }catch(e){ msg.textContent = (typeof describeError==='function'?describeError(e):(e.message||'Could not save.')); }
+}
+async function changePassword(){
+  const msg=document.getElementById('psPwMsg');
+  const a=document.getElementById('psPw1').value, b=document.getElementById('psPw2').value;
+  if(a.length<8){ msg.textContent='Use at least 8 characters.'; return; }
+  if(a!==b){ msg.textContent='The two passwords do not match.'; return; }
+  msg.textContent='Updating…';
+  try{
+    const {error}=await db.auth.updateUser({password:a});
+    if(error) throw error;
+    document.getElementById('psPw1').value=''; document.getElementById('psPw2').value='';
+    msg.textContent='Password updated.'; toast('Password updated');
+  }catch(e){ msg.textContent = (typeof describeError==='function'?describeError(e):(e.message||'Could not update password.')); }
+}
 async function saveGoal(){
   const score = parseInt(document.getElementById('goalScore').value);
   const date = document.getElementById('goalDate').value || null;
@@ -4187,8 +4293,12 @@ function showQ(i){
   document.getElementById('tornChips').innerHTML = LETTERS.map(L=>
     '<button class="tornchip'+(r.torn.includes(L)?' sel':'')+'" onclick="toggleTorn(\''+L+'\')">'+L+'</button>').join(' ');
   document.getElementById('nextBtn').textContent = i===T.questions.length-1 ? 'Finish ✓' : 'Next →';
+  const blocked = !!(r.answer && r.conf===null);
+  document.getElementById('nextBtn').classList.toggle('btn-wait', blocked);
+  const need=document.getElementById('confNeed'); if(need && !blocked) need.classList.add('hidden');
+  const cc=document.getElementById('confChips'); if(cc && !blocked) cc.classList.remove('needpulse');
   document.getElementById('paletteEl').innerHTML = T.rec.map((rr,j)=>
-    '<button class="pq'+(rr.answer?' done':'')+(j===i?' cur':'')+'" onclick="showQ('+j+')">'+(T.questions[j]._num||j+1)+'</button>').join('');
+    '<button class="pq'+(rr.answer?' done':'')+(j===i?' cur':'')+'" onclick="jumpQ('+j+')">'+(T.questions[j]._num||j+1)+'</button>').join('');
 }
 function refresh(){ const e=T.enteredAt; showQ(T.cur); T.enteredAt=e; }
 function pick(L){
@@ -4203,9 +4313,23 @@ function toggleTorn(L){
   else { r.torn.push(L); if(r.torn.length>2) r.torn.shift(); }
   refresh();
 }
+// Confidence is required: an answered question cannot be left (Next, Finish or the
+// question grid) until it has a 1-5 rating. Skipping an unanswered question is fine.
+// Going Back is allowed. If time runs out, unrated answers stay null ("no rating").
+function needConf(){
+  const r = T && T.rec && T.rec[T.cur];
+  if(r && r.answer && r.conf===null){
+    const el=document.getElementById('confNeed');
+    if(el){ el.classList.remove('hidden'); el.classList.remove('shake'); void el.offsetWidth; el.classList.add('shake'); }
+    const row=document.getElementById('confChips'); if(row) row.classList.add('needpulse');
+    return true;
+  }
+  return false;
+}
+function jumpQ(j){ if(j>T.cur && needConf()) return; showQ(j); }
 function nav(d){
   const r=T.rec[T.cur];
-  if(d>0 && r.answer && r.conf===null) r.conf=3;
+  if(d>0 && needConf()) return;
   const n=T.cur+d;
   if(n>=T.questions.length){ finishTest(false); return; }
   if(n>=0) showQ(n);
@@ -4231,6 +4355,7 @@ function classifyMiss(q, r, ctx){
   if(wasRightThenChanged) return {type:'Confidence', reason:'Had the correct answer ('+q.correct_choice+') selected, then changed it. First instinct was right.'};
   if(tornHadCorrect) return {type:'Confidence', reason:'Was torn between two answers and one was correct ('+q.correct_choice+'). The knowledge was there; the trust wasn’t.'};
   if(ctx.timeExpired && posFrac>0.75 && t < avg*0.4) return {type:'Timing', reason:'Rushed answer ('+Math.round(t)+'s vs ~'+avg+'s expected) in the final stretch of a timed section.'};
+  if(r.conf==null) return {type:'Guess', reason:'Answered without a confidence rating (time ran out before it was rated) — treated as a guess.'};
   if(conf<=2) return {type:'Guess', reason:'Low self-reported confidence ('+conf+'/5)'+(r.torn.length?' while torn between '+r.torn.join(' & '):'')+' — effectively a guess. Signals a content gap to build from scratch.'};
   if(t > avg*2.2) return {type:'Timing', reason:'Spent '+Math.round(t)+'s (~'+(t/avg).toFixed(1)+'× the expected '+avg+'s). Over-investing steals time from easier points later. Likely also a partial content gap.'};
   if(conf>=4 && diff<=3 && t < avg*0.65) return {type:'Careless', reason:'High confidence ('+conf+'/5), easy question (difficulty '+diff+'), answered fast ('+Math.round(t)+'s vs ~'+avg+'s expected). A rushing error, not a knowledge gap.'};
