@@ -6820,7 +6820,7 @@ function openTestSkills28(){
     + '<li style="margin-bottom:7px"><b style="color:var(--text)">On Yes/No questions, both halves have to be true.</b> A right verdict glued to a wrong reason is a wrong answer.</li>'
     + '</ol>'
     + H('Pacing \u2014 count in tens')
-    + P('45 minutes, 50 questions \u2014 about 42 seconds each. But nobody can feel 42 seconds go by, so stop counting seconds. Count in tens: <b style=\"color:var(--text)\">ten questions every seven minutes</b>. Glance at the clock at question 10, 20, 30, and 40. More than a minute behind? Speed up right then, not at the end.')
+    + P('35 minutes, 50 questions \u2014 about 42 seconds each. But nobody can feel 42 seconds go by, so stop counting seconds. Count in tens: <b style=\"color:var(--text)\">ten questions every seven minutes</b>. Glance at the clock at question 10, 20, 30, and 40. More than a minute behind? Speed up right then, not at the end.')
     + H('Read the choices first')
     + P('Before you read anything else, look down the four choices and ask what\u2019s the same and what\u2019s changing. <b style=\"color:var(--text)\">The part that changes is the part being tested.</b> Commas sliding around means punctuation. Verbs changing shape means agreement or tense. The choices name the question type before the passage does.')
     + H('Scenario one \u2014 read one sentence past the underline')
@@ -6868,6 +6868,41 @@ function openTestSkills15(){
   if(!ov){ ov=document.createElement('div'); ov.id='learn-overlay'; ov.style.cssText='position:fixed;inset:0;z-index:85;background:rgba(5,6,9,.78);backdrop-filter:blur(4px);display:flex;align-items:center;justify-content:center;padding:16px;font-family:Inter,sans-serif'; ov.onclick=e=>{ if(e.target===ov) ov.remove(); }; document.body.appendChild(ov); }
   ov.innerHTML='<div style="width:min(720px,96vw);max-height:88vh;display:flex;flex-direction:column;background:#14161d;border:1px solid #2c303c;border-radius:18px;overflow:hidden;box-shadow:0 24px 60px rgba(0,0,0,.6)">'
     +'<div style="display:flex;justify-content:space-between;align-items:center;padding:18px 22px 12px;flex:none"><h2 style="font-size:18px;font-weight:800;color:#eef0f5">Reading concept 15 · Test-structure skills</h2><span onclick="document.getElementById(\'learn-overlay\').remove()" style="cursor:pointer;color:#9aa0ae;width:30px;height:30px;display:flex;align-items:center;justify-content:center;border:1px solid #23262f;border-radius:9px">✕</span></div>'
+    +'<div style="padding:0 22px 8px;overflow-y:auto">'+body+'</div>'
+    +'<div style="padding:14px 22px 20px;flex:none;border-top:1px solid var(--line)"><button onclick="document.getElementById(\'learn-overlay\').remove()" style="width:100%;font-weight:700;color:#fff;background:linear-gradient(135deg,#6366f1,#9B84FF);border:none;border-radius:12px;padding:13px;cursor:pointer">Got it — back to the library</button></div></div>';
+}
+
+// ---------- SCIENCE CONCEPT 10: TEST-STRUCTURE SKILLS (a taught unit, no bank) ----
+// The Science mirror of English 28 / Reading 15: figure-reading habits, pacing,
+// and the two traps concepts 8 and 9 drill (which study, and "every").
+function openTestSkills10(){
+  const H = (t)=>'<h3 style="font-size:14px;font-weight:800;color:var(--acc2);margin:18px 0 8px;letter-spacing:.02em">'+t+'</h3>';
+  const P = (t)=>'<p style="font-size:13.5px;line-height:1.75;color:var(--soft);margin:0 0 10px">'+t+'</p>';
+  const CARD = (t)=>'<div style="background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin:10px 0">'+t+'</div>';
+  const body =
+    P('This one isn’t science. These are the habits that stop you losing points on figures you actually understood.')
+    + H('The four habits')
+    + '<ol style="margin:0 0 6px 18px;padding:0;font-size:13.5px;line-height:1.8;color:var(--soft)">'
+    + '<li style="margin-bottom:7px"><b style="color:var(--text)">Go to the figure the question names.</b> The stem tells you where the answer lives — Table 1, Figure 2, Study 2. Find that figure first, then the row or the line.</li>'
+    + '<li style="margin-bottom:7px"><b style="color:var(--text)">Read the axes and units before the numbers.</b> What is on each axis, in what units, and which line or bar is which group? Most wrong answers are the right number read from the wrong line, group or column.</li>'
+    + '<li style="margin-bottom:7px"><b style="color:var(--text)">Answer from the data, not from the world.</b> Almost every question can be answered from the page. A choice that is true in real life but not shown in the figure is wrong.</li>'
+    + '<li style="margin-bottom:7px"><b style="color:var(--text)">On Yes/No questions, both halves have to be true.</b> A right “Yes” glued to a false reason is a wrong answer.</li>'
+    + '</ol>'
+    + H('Pacing — one minute a question')
+    + P('40 questions in 40 minutes. Glance at the clock at question 10, 20 and 30: you want about 30, 20 and 10 minutes left. If you are behind, guess on the longest question in front of you and move on. There is no penalty for guessing, so never leave a blank.')
+    + H('Skim the setup, then go to the questions')
+    + P('Read the first sentence of the passage and the title and axes of each figure. Then start the questions, and go back to the text only when a question sends you there. <b style="color:var(--text)">The question tells you what to read.</b>')
+    + H('Scenario one — which study is it?')
+    + CARD(P('The question asks about “the trial with 6 drops of yeast and the water bath at 37°C.” Table 1 only says Study 1 and Study 2. The procedure is where you find out that Study 2 used the 37°C bath — so the answer is in a Study 2 row, not the first row that has 6 drops.'))
+    + H('Scenario two — “every” means every')
+    + CARD(P('A student claims Plant A grew faster than Plant B at every temperature tested. The figure shows Plant A ahead at four temperatures and behind at one. One exception is enough: the claim is <b style="color:var(--text)">not</b> supported. Words like every, always and whenever turn one counterexample into a “No.”'))
+    + H('Watch out for')
+    + P('A choice that is the right number from the neighbouring row, or the right row from the other study. Before you choose, put your finger on the exact row or point and check that both conditions in the question match it.')
+    + P('On the enhanced ACT, Science is optional and scored separately from your Composite, so check whether the colleges on your list want it.');
+  let ov=document.getElementById('learn-overlay');
+  if(!ov){ ov=document.createElement('div'); ov.id='learn-overlay'; ov.style.cssText='position:fixed;inset:0;z-index:85;background:rgba(5,6,9,.78);backdrop-filter:blur(4px);display:flex;align-items:center;justify-content:center;padding:16px;font-family:Inter,sans-serif'; ov.onclick=e=>{ if(e.target===ov) ov.remove(); }; document.body.appendChild(ov); }
+  ov.innerHTML='<div style="width:min(720px,96vw);max-height:88vh;display:flex;flex-direction:column;background:#14161d;border:1px solid #2c303c;border-radius:18px;overflow:hidden;box-shadow:0 24px 60px rgba(0,0,0,.6)">'
+    +'<div style="display:flex;justify-content:space-between;align-items:center;padding:18px 22px 12px;flex:none"><h2 style="font-size:18px;font-weight:800;color:#eef0f5">Science concept 10 · Test-structure skills</h2><span onclick="document.getElementById(\'learn-overlay\').remove()" style="cursor:pointer;color:#9aa0ae;width:30px;height:30px;display:flex;align-items:center;justify-content:center;border:1px solid #23262f;border-radius:9px">✕</span></div>'
     +'<div style="padding:0 22px 8px;overflow-y:auto">'+body+'</div>'
     +'<div style="padding:14px 22px 20px;flex:none;border-top:1px solid var(--line)"><button onclick="document.getElementById(\'learn-overlay\').remove()" style="width:100%;font-weight:700;color:#fff;background:linear-gradient(135deg,#6366f1,#9B84FF);border:none;border-radius:12px;padding:13px;cursor:pointer">Got it — back to the library</button></div></div>';
 }
@@ -7159,7 +7194,7 @@ async function renderLibrary(){
         + ' · '+esc(r.category||'')
         + '</div></div>'
         + (isLesson
-           ? '<span class="dim" style="flex:none;font-size:12.5px;border:1px dashed var(--line);border-radius:9px;padding:6px 10px">lesson coming soon</span>'
+           ? '<button class="btn" style="flex:none" onclick="openTestSkills10()">📖 Read the lesson</button>'
            : live
            ? '<button class="btn" style="flex:none" onclick="startPractice(\'science:'+r.concept_no+'\',\'content\')">Practice →</button>'
            : '<span class="dim" style="flex:none;font-size:12.5px;border:1px dashed var(--line);border-radius:9px;padding:6px 10px">coming soon</span>')
