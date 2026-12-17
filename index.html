@@ -3882,7 +3882,7 @@ async function renderHome(){
   const SECTS = ['english','math','reading','science'];
   const SLABEL = {english:'English', math:'Math', reading:'Reading', science:'Science'};
   const SCOL = {english:'var(--sec-english)', math:'var(--sec-math)', reading:'var(--sec-reading)', science:'var(--sec-science)'};
-  const SPEC = {english:'50 Q · 35 min', math:'45 Q · 50 min', reading:'36 Q · 40 min', science:'39 Q · 35 min'};
+  const SPEC = {english:'50 Q · 35 min', math:'45 Q · 50 min', reading:'36 Q · 40 min', science:'40 Q · 40 min'};
   const latestBy = {};
   ss.forEach(s=>{ const sec=s.tests && s.tests.section; if(sec) latestBy[sec]=s; });
   const sectionScore = {}; SECTS.forEach(sec=>{ sectionScore[sec] = latestBy[sec] ? latestBy[sec].est_score : null; });
