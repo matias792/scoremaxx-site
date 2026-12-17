@@ -1775,7 +1775,6 @@ function go(v){
     T = null;
   }
   if(v!=='practice' && PR && PR.qTimerId){ clearInterval(PR.qTimerId); PR.qTimerId=null; }
-  if(v!=='plans' && typeof QRAF!=='undefined' && QRAF){ cancelAnimationFrame(QRAF); QRAF=null; }
   ['landing','auth','paywall','home','test','results','tutor','plans','practice','library'].forEach(x=>document.getElementById('v-'+x).classList.toggle('hidden', x!==v));
   document.querySelectorAll('.navlink[data-nav]').forEach(a=>a.classList.toggle('active', a.dataset.nav===v));
   fitZoom();
@@ -3499,7 +3498,6 @@ function renderArt(payload, itemId) {
   return "";
 }
 
-function hdot(c){ return '<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:'+c+';margin-right:9px;vertical-align:2px"></span>'; }
 function isLightTheme(){ return localStorage.getItem('smx_theme')==='light'; }
 function applyTheme(){ document.body.classList.toggle('light', isLightTheme()); }
 function themeToggleBtn(){
@@ -6132,380 +6130,7 @@ async function practiceReport(){
 }
 
 // ---------- STUDY PLANS TAB ----------
-let QSTATE = null;
 function qPretty(s){ s = String(s||'').replace(/_/g,' '); return s.charAt(0).toUpperCase()+s.slice(1); }
-function qBuildNodes(pl, goal){
-  const steps = (pl.plan_steps||[]).sort((a,b)=>a.position-b.position);
-  const nodes = [];
-  const hasNaturalChecks = steps.some(st=>/retest|practice test/i.test(st.title||''));
-  const secs = ['english','math','reading','science'];
-  let day = 0, ci = 0;
-  steps.forEach((st,i)=>{
-    day++;
-    const isCheck = /retest|practice test/i.test(st.title||'');
-    const sk = planSkill(st);
-    nodes.push({kind:isCheck?'check':'day', st, day,
-      sub: isCheck ? st.title.replace(/^.*?:\s*/,'') : (sk ? qPretty(sk) : planTitle(st.title).slice(0,18)),
-      done: st.status==='done', sec: null});
-    if(!hasNaturalChecks && (i+1)%5===0 && i<steps.length-1){
-      const sec = secs[ci++ % 4];
-      nodes.push({kind:'check', st:null, virtual:true, vIdx:nodes.length, sec,
-        sub: qPretty(sec)+' retest',
-        done: localStorage.getItem('smx_qc_'+pl.id+'_'+nodes.length)==='1'});
-    }
-  });
-  nodes.push({kind:'final', st:null, sub: (goal&&goal.target_date)?('The ACT \u00b7 '+goal.target_date):'The ACT', done:false});
-  return nodes;
-}
-async function renderPlans(){
-  const el = document.getElementById('v-plans');
-  el.innerHTML = skel(3); go('plans');
-  const [{data:plans},{data:goals}] = await Promise.all([
-    db.from('study_plans').select('id, created_at, sessions(started_at, est_score, tests(name)), plan_steps(*)').eq('student_id', ME.id).order('created_at', {ascending:false}),
-    db.from('goals').select('*').eq('student_id', ME.id).order('created_at',{ascending:false}).limit(1)
-  ]);
-  if(!plans || !plans.length){
-    el.innerHTML = '<div class="card"><h2>Study Plan</h2><div class="emptystate"><svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="#5B9CFF" stroke-width="1.6" stroke-linecap="round"><path d="M9 11l3 3 8-8"/><path d="M21 12v6a2 2 0 01-2 2H5a2 2 0 01-2-2V6a2 2 0 012-2h11"/></svg><br><b>No study plan yet</b><br>Take a diagnostic \u2014 every test generates a personalized plan that lives here.</div></div>';
-    return;
-  }
-  const pl = plans[0];
-  const goal = (goals||[])[0];
-  const nodes = qBuildNodes(pl, goal);
-  const doneN = nodes.filter(n=>n.done).length;
-  const totalN = nodes.length-1;
-  let todayIdx = nodes.findIndex(n=>!n.done);
-  if(todayIdx<0) todayIdx = nodes.length-1;
-  const todayStr = new Date().toISOString().slice(0,10);
-  const restToday = localStorage.getItem('smx_qday_'+pl.id)===todayStr && todayIdx>0 && todayIdx<nodes.length-1;
-  const W = Math.min(el.clientWidth||460, 560);
-  const SP = 96, H = 150 + nodes.length*SP;
-  const cols = [0.5, 0.76, 0.5, 0.24];
-  nodes.forEach((n,i)=>{ n.x = Math.round(W*cols[i%4]); n.y = H - 80 - i*SP; n.idx=i; });
-  QSTATE = {pl, nodes, todayIdx, restToday, W, H, raf:null};
-  let h = '<div class="card" style="text-align:center">'
-    +'<div class="dim" style="font-size:12px;letter-spacing:1px;font-weight:600">YOUR PATH TO</div>'
-    +'<h2 style="margin:4px 0 10px;font-size:24px">The ACT'+(goal&&goal.target_date?' \u00b7 <span style="color:var(--purple)">'+esc(goal.target_date)+'</span>':'')+'</h2>'
-    +'<div class="row" style="justify-content:center;gap:14px"><span class="pill" style="background:#20180a;color:#e2b84f">'+doneN+' / '+totalN+' days</span>'
-    +(restToday?'<span class="pill" style="background:#12352a;color:var(--good)">Done for today \u2014 back tomorrow</span>':'<span class="pill" style="background:#2a2145;color:var(--purple)">Today: '+esc(nodes[todayIdx].sub||'')+'</span>')
-    +'</div></div>';
-  h += '<div class="qwrap" id="qwrap" style="height:'+H+'px">'
-    +'<canvas id="qgrass" width="'+W+'" height="'+H+'" style="position:absolute;inset:0"></canvas>'
-    +'<svg id="qtrail" viewBox="0 0 '+W+' '+H+'" width="100%" height="'+H+'" style="position:absolute;inset:0;z-index:1"></svg>'
-    +'<div class="qmist" style="top:'+(H*0.18)+'px"></div><div class="qmist m2" style="top:'+(H*0.62)+'px"></div>'
-    +'<div id="qnodes"></div></div>';
-  const past = plans.slice(1);
-  if(past.length){
-    h += '<div class="card"><details><summary><span>Past plans ('+past.length+')</span></summary><div class="detbody">'
-      + past.map(p=>{
-          const steps=(p.plan_steps||[]).sort((a,b)=>a.position-b.position);
-          const d=steps.filter(s=>s.status==='done').length;
-          return '<p style="margin:8px 0"><b>'+esc(p.sessions?.tests?.name||'Test')+'</b> \u00b7 '+String(p.created_at).slice(0,10)+' \u00b7 '+d+'/'+steps.length+' done</p>';
-        }).join('')+'</div></details></div>';
-  }
-  el.innerHTML = h;
-  qDrawTrail();
-  qDrawNodes();
-  qStartGrass();
-  const tn = document.getElementById('qn_'+todayIdx);
-  if(tn) setTimeout(()=>tn.scrollIntoView({block:'center', behavior:'smooth'}), 150);
-}
-function qDrawTrail(){
-  const {nodes, todayIdx, W, H} = QSTATE;
-  const seg=(a,b)=>{ const my=(a.y+b.y)/2; return ' C '+a.x+' '+my+' '+b.x+' '+my+' '+b.x+' '+b.y; };
-  let ddDone='M '+nodes[0].x+' '+nodes[0].y, ddFut='M '+nodes[todayIdx].x+' '+nodes[todayIdx].y;
-  for(let i=1;i<=todayIdx;i++) ddDone+=seg(nodes[i-1],nodes[i]);
-  for(let i=todayIdx+1;i<nodes.length;i++) ddFut+=seg(nodes[i-1],nodes[i]);
-  let s='<defs><filter id="qgold" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="12" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="b"/></feMerge></filter></defs>';
-  if(todayIdx>0){
-    s+='<path d="'+ddDone+'" fill="none" stroke="#caa23e" stroke-width="22" stroke-linecap="round" opacity="0.30" filter="url(#qgold)"/>';
-  }
-  s+='<path d="'+ddFut+'" fill="none" stroke="#20263e" stroke-width="15" stroke-linecap="round" opacity="0.85"/>';
-  s+='<path d="'+ddFut+'" fill="none" stroke="#3a4468" stroke-width="15" stroke-linecap="round" stroke-dasharray="1 22" opacity="0.7"/>';
-  if(todayIdx>0){
-    s+='<path d="'+ddDone+'" fill="none" stroke="#7c5cf0" stroke-width="15" stroke-linecap="round"/>';
-    s+='<path d="'+ddDone+'" fill="none" stroke="#b9a4fb" stroke-width="5" stroke-linecap="round" opacity="0.7"/>';
-  }
-  document.getElementById('qtrail').innerHTML = s;
-}
-function qDrawNodes(){
-  const {nodes, todayIdx, restToday, W} = QSTATE;
-  let h='';
-  nodes.forEach((n,i)=>{
-    let size=54, inner='', txt='', ring='', cls='qnode', extra='';
-    const isToday = i===todayIdx && n.kind!=='final';
-    if(n.kind==='final'){
-      size=86; inner='background:radial-gradient(circle at 50% 30%,#b9a4fb,#5b21b6);';
-      txt='<div style="font-size:13px;font-weight:800;color:#fff;letter-spacing:.5px">ACT</div>';
-      ring='border:4px solid #e0d6ff;box-shadow:0 0 36px rgba(167,139,250,.55),0 0 22px rgba(202,162,62,.45);';
-      extra='<div class="qrays"></div>';
-    } else if(n.done){
-      inner='background:#7c5cf0;'; ring='border:3px solid #b9a4fb;box-shadow:0 0 16px rgba(202,162,62,.35);';
-      txt='<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round"><path d="M5 13l4 4L19 7"/></svg>';
-    } else if(isToday && !restToday){
-      size = n.kind==='check' ? 78 : 72; cls+=' qtoday';
-      inner='background:radial-gradient(circle at 50% 32%,#c3b0ff,#7c3aed);';
-      ring = n.kind==='check' ? 'border:5px solid #caa23e;' : 'border:4px solid #e0d6ff;';
-      txt='<div style="font-size:12px;font-weight:800;letter-spacing:.5px;color:#fff">'+(todayIdx===0?'START':'TODAY')+'</div>';
-    } else if(isToday && restToday){
-      size=64; inner='background:#141b2d;'; ring='border:3px solid #3d4a70;';
-      txt='<div style="font-size:10px;font-weight:800;color:#8b96ad;letter-spacing:.4px">TOMORROW</div>';
-    } else if(n.kind==='check'){
-      size=60; inner='background:#1c1608;'; ring='border:4px solid #caa23e;box-shadow:0 0 20px rgba(202,162,62,.35);';
-      txt='<div style="font-size:11px;font-weight:800;color:#e8c25a">RE</div>';
-    } else {
-      inner='background:#101827;'; ring='border:3px solid #29314c;';
-      txt='<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="#4a5673" stroke-width="2.4"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 018 0v3"/></svg>';
-    }
-    h+='<div id="qn_'+i+'" class="'+cls+'" onclick="questTap('+i+')" style="left:'+(n.x-size/2)+'px;top:'+(n.y-size/2)+'px;width:'+size+'px;height:'+size+'px;'+inner+ring+'">'+extra+txt+'</div>';
-    const onRight = n.x > W*0.6;
-    const lx = onRight ? (W-n.x+size/2+10) : (n.x+size/2+12);
-    const labCol = isToday&&!restToday?'#e0d6ff':(n.kind==='check'?'#e8c25a':(n.kind==='final'?'#e0d6ff':(n.done?'#c3ccdf':'#5a6482')));
-    const nameCol = (n.done||isToday||n.kind==='final')?'#f2f4fa':'#6b7590';
-    h+='<div class="qlabel" style="top:'+(n.y-15)+'px;'+(onRight?('right:'+lx+'px;text-align:right;'):('left:'+lx+'px;text-align:left;'))+'">'
-      +'<div style="font-size:10.5px;font-weight:800;letter-spacing:.4px;color:'+labCol+'">'+(n.kind==='final'?'TEST DAY':(n.kind==='check'?'CHECKPOINT':'DAY '+n.day))+'</div>'
-      +'<div style="font-size:13px;font-weight:600;color:'+nameCol+';margin-top:1px">'+esc(n.sub||'')+'</div></div>';
-  });
-  document.getElementById('qnodes').innerHTML = h;
-}
-let QRAF = null;
-function qStartGrass(){
-  if(QRAF){ cancelAnimationFrame(QRAF); QRAF = null; }
-  const {W,H} = QSTATE;
-  const cv = document.getElementById('qgrass');
-  if(!cv) return;
-  const ctx = cv.getContext('2d');
-  const nB = Math.min(Math.floor(W*H/700), 1400);
-  const blades=[];
-  for(let k=0;k<nB;k++){
-    const y = Math.random()*H;
-    blades.push({x:Math.random()*W, y, h:(14+Math.random()*26)*(0.75+0.5*(y/H)), lean:(Math.random()*16-8), ph:Math.random()*6.28, sp:0.4+Math.random()*0.5});
-  }
-  blades.sort((a,b)=>a.y-b.y);
-  const grad = ctx.createLinearGradient(0,H,0,0);
-  grad.addColorStop(0,'#0f5f45'); grad.addColorStop(0.55,'#22c98a'); grad.addColorStop(1,'#5affc0');
-  const still = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  function draw(t){
-    ctx.clearRect(0,0,W,H);
-    ctx.lineCap='round';
-    ctx.strokeStyle='rgba(139,63,240,0.30)'; ctx.lineWidth=3.4;
-    ctx.beginPath();
-    blades.forEach(b=>{ const s=Math.sin(t*0.001*b.sp+b.ph)*4; ctx.moveTo(b.x,b.y); ctx.quadraticCurveTo(b.x+(b.lean+s)/2, b.y-b.h*0.55, b.x+b.lean+s, b.y-b.h); });
-    ctx.stroke();
-    ctx.strokeStyle=grad; ctx.lineWidth=1.8;
-    ctx.beginPath();
-    blades.forEach(b=>{ const s=Math.sin(t*0.001*b.sp+b.ph)*4; ctx.moveTo(b.x,b.y); ctx.quadraticCurveTo(b.x+(b.lean+s)/2, b.y-b.h*0.55, b.x+b.lean+s, b.y-b.h); });
-    ctx.stroke();
-    if(!still){
-      if(document.getElementById('qgrass')!==cv){ QRAF=null; return; }
-      QRAF = requestAnimationFrame(draw);
-    }
-  }
-  draw(0);
-}
-function questTap(i){
-  const n = QSTATE.nodes[i];
-  const isToday = i===QSTATE.todayIdx;
-  if(n.kind==='final'){ toast('Test day \u2014 everything on this path leads here.'); return; }
-  if(!n.done && !isToday){ toast('Locked \u2014 finish today\u2019s step first.'); return; }
-  if(isToday && QSTATE.restToday){ toast('Done for today \u2014 this unlocks tomorrow.'); return; }
-  let inner = '<div class="dim" style="font-size:11px;letter-spacing:.8px;font-weight:700">'+(n.kind==='check'?'CHECKPOINT':'DAY '+n.day)+(n.done?' \u00b7 COMPLETE':'')+'</div>'
-    +'<h2 style="margin:6px 0 8px">'+esc(n.st?n.st.title:(qPretty(n.sec)+' retest'))+'</h2>';
-  if(n.st && n.st.description) inner += '<p class="dim" style="margin-bottom:12px">'+esc(n.st.description)+'</p>';
-  if(n.kind==='check'){
-    inner += '<p class="dim" style="margin-bottom:12px">Retake this section to measure your real progress \u2014 your plan adjusts from the result.</p>';
-    const sec = n.sec || ((n.st&&n.st.title.toLowerCase().match(/english|math|reading|science/)||[])[0]);
-    (TESTS||[]).filter(t=>t.section===sec).slice(0,1).forEach(t=>{
-      inner += '<button class="btn" style="margin-right:10px" onclick="document.getElementById(\'qoverlay\').remove();startTest(\''+t.id+'\')">Start '+esc(t.name)+' \u2192</button>';
-    });
-  } else if(n.st && planSkill(n.st)){
-    inner += modeBtns(planSkill(n.st), n.st);
-  }
-  if(!n.done) inner += '<div class="row" style="margin-top:18px;justify-content:space-between"><button class="btn2" onclick="document.getElementById(\'qoverlay\').remove()">Not yet</button><button class="btn" onclick="completeQuest('+i+')">Mark today complete \u2713</button></div>';
-  else inner += '<div class="row" style="margin-top:18px;justify-content:flex-end"><button class="btn2" onclick="document.getElementById(\'qoverlay\').remove()">Close</button></div>';
-  const ov = document.createElement('div');
-  ov.id='qoverlay';
-  ov.onclick=function(e){ if(e.target===ov) ov.remove(); };
-  ov.innerHTML='<div class="qpanel">'+inner+'</div>';
-  document.body.appendChild(ov);
-}
-async function completeQuest(i){
-  const n = QSTATE.nodes[i];
-  const ov = document.getElementById('qoverlay'); if(ov) ov.remove();
-  if(n.st) await toggleStep(n.st.id, true);
-  else if(n.virtual) localStorage.setItem('smx_qc_'+QSTATE.pl.id+'_'+n.vIdx, '1');
-  localStorage.setItem('smx_qday_'+QSTATE.pl.id, new Date().toISOString().slice(0,10));
-  const el = document.getElementById('qn_'+i);
-  const wrap = document.getElementById('qwrap');
-  if(el){ el.classList.add('qfill'); el.style.background='#7c5cf0'; el.innerHTML='<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round"><path d="M5 13l4 4L19 7"/></svg>'; }
-  if(wrap){ wrap.classList.add('qflash'); }
-  toast('Day complete \u2014 the path grows.');
-  setTimeout(()=>{ renderPlans(); }, 1100);
-}
-// ==== HEX QUEST MAP (active study plan \u2014 overrides the block above) ====
-let SQ = null;
-function sqPretty(s){ s=String(s||'').replace(/_/g,' '); return s.charAt(0).toUpperCase()+s.slice(1); }
-function sqBand(p){ if(p==null||isNaN(p)) return 'none'; if(p<=60)return 'red'; if(p<=70)return 'blue'; if(p<=80)return 'green'; if(p<=90)return 'purple'; return 'gold'; }
-const SQ_SEC_ICON = {
-  english:'<svg class="paper" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.85 2.85 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5z"/><path d="M15 5l4 4"/></svg>',
-  math:'<svg class="paper" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="2" width="16" height="20" rx="2"/><line x1="8" y1="6" x2="16" y2="6"/><line x1="8" y1="19" x2="16" y2="19"/></svg>',
-  reading:'<svg class="paper" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>',
-  science:'<svg class="paper" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 2v6L3.5 19.5A2 2 0 0 0 5.3 22h13.4a2 2 0 0 0 1.8-2.5L15 8V2"/><path d="M8.5 2h7"/></svg>'
-};
-const SQ_LOCK = '<svg class="sqlock" viewBox="0 0 11 11" shape-rendering="crispEdges"><rect x="3" y="1" width="5" height="1" fill="#cfc6dd"/><rect x="2" y="2" width="2" height="3" fill="#cfc6dd"/><rect x="7" y="2" width="2" height="3" fill="#cfc6dd"/><rect x="1" y="5" width="9" height="5" fill="#e8e0f5"/><rect x="1" y="5" width="9" height="1" fill="#f8f4ff"/><rect x="5" y="6" width="1" height="2" fill="#3a2d52"/></svg>';
-const SQ_SECORDER = ['english','math','reading','science'];
-function sqSchedule(pl, goal){
-  const rawSteps = (pl.plan_steps||[]).sort((a,b)=>a.position-b.position);
-  const today0 = new Date(); today0.setHours(0,0,0,0);
-  let totalDays = 30;
-  if(goal && goal.target_date){ const td = new Date(goal.target_date+'T00:00:00'); totalDays = Math.round((td-today0)/86400000); }
-  totalDays = Math.max(14, Math.min(60, totalDays||30));
-  const focus = rawSteps.map(st=>({title:planTitle(st.title), desc:st.description||'', skill:planSkill(st), st})).filter(f=>f.skill||f.title);
-  const days = []; let fi=0;
-  for(let d=1; d<=totalDays; d++){
-    if(d===totalDays){ days.push({day:d, kind:'act'}); break; }
-    if(d%14===0){ days.push({day:d, kind:'mock', sec:SQ_SECORDER[(Math.floor(d/14)-1)%4]}); continue; }
-    const f = focus.length ? focus[fi++ % focus.length] : null;
-    const tasks = [];
-    if(f){ tasks.push('Watch the '+(f.title||'skill').toLowerCase()+' lesson'); tasks.push('Drill '+(f.title||'this skill').toLowerCase()+' to 10 correct'); if(d%3===0) tasks.push('Quick review of the past 2 days'); }
-    else { tasks.push('Core skill practice (20 min)'); tasks.push('Challenge problem of the day'); }
-    days.push({day:d, kind:'day', focus:f, sub:(f&&(f.skill?sqPretty(f.skill):f.title))||'Practice', tasks});
-  }
-  return {totalDays, days};
-}
-function sqClearedSet(pl){ try{ return JSON.parse(localStorage.getItem('smx_quest_'+pl.id)||'{}'); }catch(_){ return {}; } }
-function sqScoreOf(pl, day){ try{ const sc=JSON.parse(localStorage.getItem('smx_qscore_'+pl.id)||'{}'); return sc[day]; }catch(_){ return null; } }
-function sqTodayNum(sched, pl){ const cleared = sqClearedSet(pl); for(let i=0;i<sched.days.length;i++){ if(!cleared[sched.days[i].day]) return sched.days[i].day; } return sched.totalDays+1; }
-async function renderPlans(){
-  const el = document.getElementById('v-plans');
-  el.innerHTML = skel(3); go('plans');
-  const [{data:plans},{data:goals}] = await Promise.all([
-    db.from('study_plans').select('id, created_at, sessions(started_at, est_score, tests(name)), plan_steps(*)').eq('student_id', ME.id).order('created_at', {ascending:false}),
-    db.from('goals').select('*').eq('student_id', ME.id).order('created_at',{ascending:false}).limit(1)
-  ]);
-  if(!plans || !plans.length){
-    el.innerHTML = '<div class="card"><h2>Study Plan</h2><div class="emptystate"><svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="#5B9CFF" stroke-width="1.6" stroke-linecap="round"><path d="M9 11l3 3 8-8"/><path d="M21 12v6a2 2 0 01-2 2H5a2 2 0 01-2-2V6a2 2 0 012-2h11"/></svg><br><b>No study plan yet</b><br>Take a diagnostic \u2014 every test generates a personalized plan that lives here.</div></div>';
-    return;
-  }
-  const pl = plans[0], goal=(goals||[])[0];
-  const sched = sqSchedule(pl, goal);
-  const today = sqTodayNum(sched, pl);
-  const cleared = Math.max(0, Math.min(today-1, sched.totalDays));
-  const dateStr = new Date().toLocaleDateString('en-US',{weekday:'short',month:'short',day:'numeric'});
-  let h = '<div class="sqmap">';
-  h += '<div class="row" style="justify-content:space-between;align-items:center;margin-bottom:12px"><div class="logo" style="font-size:20px">Study<span>Maxx</span></div><span class="pill" style="background:var(--panel);border:1px solid var(--line);color:var(--dim);font-size:12px;padding:7px 14px;border-radius:16px">'+esc(dateStr)+'</span></div>';
-  h += '<div class="sqbanner"><h3>Study Plan <span class="dim" style="font-weight:400;font-size:13px">\u00b7 '+sched.totalDays+'-day plan'+(goal&&goal.target_date?' \u00b7 ACT '+esc(goal.target_date):'')+'</span></h3><div class="sqsub">One level unlocks each day. Clear today\u2019s level to stay on pace \u2014 future levels stay locked until their day arrives.</div></div>';
-  h += '<div class="sqcard"><div class="sqstats">'
-    +'<span class="sqstat"><span class="sqdot g"></span>Day <b>'+Math.min(today,sched.totalDays)+'</b> of '+sched.totalDays+'</span>'
-    +'<span class="sqstat"><span class="sqdot v"></span><b>'+cleared+'</b> cleared</span>'
-    +'<span class="sqstat"><span class="sqdot gr"></span><b>'+Math.round(cleared/sched.totalDays*100)+'%</b> complete</span></div>'
-    +'<div class="sqbar"><div class="sqfill" style="width:'+(cleared/sched.totalDays*100)+'%"></div></div>'
-    +'<div class="sqmapbox" id="sqmapbox"><svg class="sqtrail" id="sqtrail"></svg></div></div>';
-  h += '<div class="sqleg">'
-    +'<span class="sqlp red"><span class="d"></span>&lt;60%</span><span class="sqlp blue"><span class="d"></span>61\u201370%</span>'
-    +'<span class="sqlp green"><span class="d"></span>71\u201380%</span><span class="sqlp violet"><span class="d"></span>81\u201390%</span>'
-    +'<span class="sqlp dgold"><span class="d"></span>91\u2013100%</span><span class="sqlp gold"><span class="d"></span>Today</span>'
-    +'<span class="sqlp gray"><span class="d"></span>Locked</span></div>';
-  h += '</div>';
-  el.innerHTML = h;
-  SQ = {pl, goal, sched, today, cleared};
-  sqLayout(); sqRender();
-  const tn = document.querySelector('.sqnode.current');
-  if(tn) setTimeout(()=>tn.scrollIntoView({block:'center',behavior:'smooth'}), 150);
-}
-function sqLayout(){
-  const box = document.getElementById('sqmapbox');
-  const w = box.clientWidth || 600;
-  const N = SQ.sched.totalDays;
-  const cols = w<480?4:(w<760?5:7);
-  const rows = Math.ceil(N/cols);
-  const mX = w<480?40:56, GY=100, usable=w-mX*2;
-  const nodes=[];
-  for(let i=0;i<N;i++){ const r=Math.floor(i/cols); let c=i%cols; if(r%2===1)c=cols-1-c; const x=mX+(cols===1?usable/2:usable*c/(cols-1)); const y=52+r*GY+Math.sin(i*2.7)*12; nodes.push({x,y,day:i+1}); }
-  box.style.height=(52+(rows-1)*GY+80)+'px';
-  SQ.nodes=nodes; SQ.w=w;
-}
-function sqRender(){
-  const {nodes, today, cleared, sched, w} = SQ;
-  const box=document.getElementById('sqmapbox'), svg=document.getElementById('sqtrail');
-  const Hh=parseInt(box.style.height);
-  svg.setAttribute('viewBox','0 0 '+w+' '+Hh);
-  let base='';
-  for(let i=0;i<nodes.length-1;i++){ const a=nodes[i],b=nodes[i+1]; const mx=(a.x+b.x)/2+Math.sin(i*1.3)*16, my=(a.y+b.y)/2+Math.cos(i*1.7)*9; base+='M '+a.x+' '+a.y+' Q '+mx+' '+my+' '+b.x+' '+b.y+' '; }
-  let doneD='';
-  for(let i=0;i<Math.min(cleared,nodes.length-1);i++){ const a=nodes[i],b=nodes[i+1]; const mx=(a.x+b.x)/2+Math.sin(i*1.3)*16, my=(a.y+b.y)/2+Math.cos(i*1.7)*9; doneD+='M '+a.x+' '+a.y+' Q '+mx+' '+my+' '+b.x+' '+b.y+' '; }
-  svg.innerHTML='<path d="'+base+'" fill="none" stroke="#3d1a66" stroke-width="14" stroke-linecap="round"/>'
-    +'<path d="'+base+'" fill="none" stroke="#8a5cc9" stroke-width="6" stroke-linecap="round" stroke-dasharray="1 14"/>'
-    +(doneD?'<defs><linearGradient id="sqg"><stop offset="0" stop-color="#6366f1"/><stop offset="1" stop-color="#A98BFF"/></linearGradient></defs><path d="'+doneD+'" fill="none" stroke="url(#sqg)" stroke-width="7" stroke-linecap="round"/>':'');
-  box.querySelectorAll('.sqnode').forEach(n=>n.remove());
-  nodes.forEach((n)=>{
-    const dd = sched.days[n.day-1] || {kind:'day'};
-    const isAct = dd.kind==='act', isMock = dd.kind==='mock';
-    const el=document.createElement('div'); el.className='sqnode';
-    if(isAct||isMock) el.classList.add('special');
-    let face='', extra='', num='Day '+n.day+(isMock?' \u00b7 Mock':'');
-    if(n.day < today){
-      el.classList.add('done');
-      const band = isAct?'gold':sqBand(sqScoreOf(SQ.pl,n.day));
-      el.classList.add('s-'+band);
-      if(isAct){ el.classList.add('act'); face='ACT'; num='Test Day'; }
-      else if(isMock){ face=SQ_SEC_ICON[dd.sec]; }
-      else { const sc=sqScoreOf(SQ.pl,n.day); face= sc!=null? sc+'%' : '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round"><path d="M5 13l4 4L19 7"/></svg>'; }
-    } else if(n.day===today){
-      el.classList.add('current');
-      if(isAct){ el.classList.add('act'); face='ACT'; num='Test Day'; }
-      else if(isMock){ face=SQ_SEC_ICON[dd.sec]; }
-      else face=n.day;
-      extra='<span class="sqyou">YOU ARE HERE</span>';
-    } else {
-      if(isAct){ el.classList.add('act'); face='ACT'; num='Test Day'; }
-      else { el.classList.add('locked'); face= isMock?SQ_SEC_ICON[dd.sec]:''; if(!isMock) extra=SQ_LOCK; }
-    }
-    el.innerHTML = extra + '<div class="sqdisc">'+face+'</div><span class="sqnum">'+num+'</span>';
-    el.style.left=n.x+'px'; el.style.top=n.y+'px';
-    el.onclick=()=>sqTap(n.day, el);
-    box.appendChild(el);
-  });
-}
-function sqTap(day, el){
-  const {today} = SQ;
-  if(day > today){ el.classList.remove('shake'); void el.offsetWidth; el.classList.add('shake'); const w=day-today; toast('Locked \u2014 clear today\u2019s level first ('+w+' day'+(w>1?'s':'')+' away)'); return; }
-  sqDialog(day);
-}
-function sqDialog(day){
-  const dd = SQ.sched.days[day-1] || {kind:'day'};
-  const isAct=dd.kind==='act', isMock=dd.kind==='mock';
-  const done = day < SQ.today;
-  const title = 'Day '+day+(isAct?' \u00b7 ACT Test Day':(isMock?' \u00b7 Mock ACT \u2014 '+sqPretty(dd.sec):''));
-  let tasks;
-  if(isAct) tasks=['Official ACT Test Day','Arrive early \u2014 ID, calculator, snacks, watch','Trust your prep. You\u2019ve got this.'];
-  else if(isMock) tasks=['Mock ACT \u2014 '+sqPretty(dd.sec)+' section retest','Review every missed question afterward','Your plan adjusts from your new score'];
-  else tasks=dd.tasks||['Core practice'];
-  const stamp = done ? '<span class="sqstamp done">Cleared'+(sqScoreOf(SQ.pl,day)!=null?' \u00b7 '+sqScoreOf(SQ.pl,day)+'%':'')+'</span>' : '<span class="sqstamp today">Today\u2019s level</span>';
-  let actions='';
-  if(!done && !isAct){
-    if(isMock){ const t=(TESTS||[]).filter(x=>x.section===dd.sec)[0]; if(t) actions+='<button class="btn" style="width:100%;margin-bottom:8px" onclick="document.getElementById(\'sqoverlay\').remove();startTest(\''+t.id+'\')">Start '+esc(t.name)+' retest \u2192</button>'; }
-    else if(dd.focus && dd.focus.skill){ actions+='<div style="margin-bottom:10px">'+modeBtns(dd.focus.skill, dd.focus.st||{title:'Fix: '+dd.focus.skill})+'</div>'; }
-    actions+='<button class="btn" style="width:100%" onclick="sqComplete('+day+')">Mark today complete \u2713</button>';
-  } else { actions='<button class="btn" style="width:100%" onclick="document.getElementById(\'sqoverlay\').remove()">Close</button>'; }
-  const ov=document.createElement('div'); ov.id='sqoverlay';
-  ov.onclick=e=>{ if(e.target===ov) ov.remove(); };
-  ov.innerHTML='<div class="sqdlg"><div class="sqbarh"><h2>'+esc(title)+'</h2><span class="sqx" onclick="document.getElementById(\'sqoverlay\').remove()">\u2715</span></div>'
-    +'<div class="sqdbody">'+stamp+'<h4>'+(isAct?'Test day checklist':(done?'What you worked on':'Today\u2019s focus'))+'</h4><ul class="sqskills">'+tasks.map(t=>'<li>'+esc(t)+'</li>').join('')+'</ul></div>'
-    +'<div class="sqfoot">'+actions+'</div></div>';
-  document.body.appendChild(ov);
-}
-async function sqComplete(day){
-  const ov=document.getElementById('sqoverlay'); if(ov) ov.remove();
-  const dd = SQ.sched.days[day-1]||{};
-  const cl = sqClearedSet(SQ.pl); cl[day]=1; localStorage.setItem('smx_quest_'+SQ.pl.id, JSON.stringify(cl));
-  let acc=null;
-  try{ if(dd.focus && dd.focus.skill){ const {data:sess} = await db.from('practice_sessions').select('correct,total').eq('student_id',ME.id).eq('skill',dd.focus.skill).order('finished_at',{ascending:false}).limit(1); if(sess&&sess[0]&&sess[0].total) acc=Math.round(100*sess[0].correct/sess[0].total); } }catch(_){}
-  if(acc!=null){ let sc={}; try{ sc=JSON.parse(localStorage.getItem('smx_qscore_'+SQ.pl.id)||'{}'); }catch(_){} sc[day]=acc; localStorage.setItem('smx_qscore_'+SQ.pl.id, JSON.stringify(sc)); }
-  if(dd.st){ try{ await toggleStep(dd.st.id, true); }catch(_){} }
-  try{ await db.from('quest_days').upsert({student_id:ME.id, plan_id:SQ.pl.id, day_num:day, completed:true, accuracy:acc}, {onConflict:'student_id,plan_id,day_num'}); }catch(_){}
-  toast('Day '+day+' cleared \u2014 the path grows.');
-  setTimeout(()=>renderPlans(), 700);
-}
 // ==== STUDY MAP v4 (exact port of study-quest-map_4.html \u2014 active) ====
 let M4 = null;
 function m4clamp(v,lo,hi){ return Math.max(lo, Math.min(hi, v)); }
@@ -6521,7 +6146,6 @@ const M4_SEC_ICON = {
 };
 const M4_SEC_NAME = {english:'English',math:'Math',reading:'Reading',science:'Science'};
 const M4_ORDER = ['english','math','reading','science'];
-function m4mockSec(day){ return M4_ORDER[(Math.floor(day/7)-1)%4]; }
 const M4_LOCK = '<svg class="m-lock" viewBox="0 0 11 11" shape-rendering="crispEdges"><rect x="3" y="1" width="5" height="1" fill="#cfc6dd"/><rect x="2" y="2" width="2" height="3" fill="#cfc6dd"/><rect x="7" y="2" width="2" height="3" fill="#cfc6dd"/><rect x="1" y="5" width="9" height="5" fill="#e8e0f5"/><rect x="1" y="5" width="9" height="1" fill="#f8f4ff"/><rect x="5" y="6" width="1" height="2" fill="#3a2d52"/></svg>';
 function m4scores(pl){ try{ return JSON.parse(localStorage.getItem('smx_qscore_'+pl.id)||'{}'); }catch(_){ return {}; } }
 function m4prog(pl){ try{ return JSON.parse(localStorage.getItem('smx_qprog_'+pl.id)||'{}'); }catch(_){ return {}; } }
@@ -6567,7 +6191,6 @@ function m4toggleWeekends(){
   localStorage.setItem('smx_weekends_'+M4.pl.id, on ? 'on' : 'off');
   renderPlans();
 }
-function m4dayNumber(){ return M4.today; }
 async function renderPlans(){
   const el = document.getElementById('v-plans');
   el.innerHTML = skel(3); go('plans');
@@ -7298,8 +6921,6 @@ function m4markToday(day){
 }
 function m4boot(){ sp2mapRender(); }
 let m4rz; window.addEventListener('resize', ()=>{ if(!M4||!document.getElementById('sp2map'))return; clearTimeout(m4rz); m4rz=setTimeout(sp2mapRender,150); });
-let plansRefreshT=null;
-function renderPlansSoft(){ clearTimeout(plansRefreshT); plansRefreshT=setTimeout(renderPlans, 500); }
 
 // ---------- TUTOR ----------
 async function renderTutor(){
