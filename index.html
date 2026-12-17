@@ -3627,7 +3627,7 @@ async function healthCheck(){
   }
 }
 healthCheck();
-async function signOut(){ await db.auth.signOut(); ME=null; renderNav(); go('landing'); }
+async function signOut(){ await db.auth.signOut(); ME=null; homeInvalidate(); LIB=null; DRILL_MAP={}; renderNav(); go('landing'); }
 
 async function forgotPassword(){
   const errEl = document.getElementById('authErr'); errEl.textContent='';
@@ -3699,13 +3699,28 @@ async function boot(){
   if(!RESET_MODE && !RESET_LINK_ERROR){ try{ await consumeRecoveryLink(); }catch(e){ RESET_LINK_ERROR = describeError(e); } }
   if(RESET_MODE){ showResetMode(); return; }
   if(RESET_LINK_ERROR){ showResetLinkError(); return; }
-  const {data:{user}} = await db.auth.getUser();
+  // SPEED: read the session locally, then fire every first-screen query at once.
+  // getUser() still verifies the token with the server, but in parallel.
+  const {data:{session:_sess}} = await db.auth.getSession();
+  const user = _sess && _sess.user;
   if(!user){
     if(location.hash==='#signup' || location.hash==='#login'){ go('auth'); }
     else { go('landing'); }
     return;
   }
-  let {data:prof} = await db.from('profiles').select('*').eq('id', user.id).maybeSingle();
+  const _pVerify = db.auth.getUser();
+  const _pProf = db.from('profiles').select('*').eq('id', user.id).maybeSingle();
+  const _pTP = Promise.all([
+    db.from('tests').select('*').order('name'),
+    db.from('prescriptions').select('skill,teach,drill')
+  ]);
+  homeFetch(user.id);   // dashboard data, cached for renderHome
+  const [_ver, _profRes] = await Promise.all([_pVerify, _pProf]);
+  if(_ver && !(_ver.data && _ver.data.user) && _ver.error && (_ver.error.status===401 || _ver.error.status===403)){
+    homeInvalidate(); try{ await db.auth.signOut(); }catch(_){}
+    go('landing'); return;
+  }
+  let prof = _profRes.data;
   if(!prof){
     const {error:insErr} = await db.from('profiles').upsert({id:user.id, full_name:user.user_metadata?.full_name||''});
     prof = (await db.from('profiles').select('*').eq('id', user.id).maybeSingle()).data;
@@ -3725,10 +3740,7 @@ async function boot(){
   }
   if(!hasAccess()){ renderPaywall(); go('paywall'); renderNav(); return; }
 
-  const [{data:tests},{data:presc}] = await Promise.all([
-    db.from('tests').select('*').order('name'),
-    db.from('prescriptions').select('skill,teach,drill')
-  ]);
+  const [{data:tests},{data:presc}] = await _pTP;
   TESTS = (tests||[]).slice().sort((a,b)=>((a.version||1)-(b.version||1)) || String(a.name).localeCompare(String(b.name)));
   PRESC = {}; (presc||[]).forEach(p=>{ PRESC[p.skill]={teach:p.teach, drill:p.drill}; });
   renderNav();
@@ -3867,14 +3879,27 @@ async function waitForActivation(uid){
 }
 
 // ---------- STUDENT HOME ----------
+// SPEED: dashboard data is fetched once and kept for the session. Anything that
+// writes sessions / goals / plan_steps calls homeInvalidate(). 5-min safety TTL.
+let HOME_CACHE = null;
+function homeFetch(uid){
+  const p = Promise.all([
+    db.from('sessions').select('*, tests(name,section)').eq('student_id',uid).not('finished_at','is',null).order('started_at'),
+    db.from('goals').select('*').eq('student_id',uid).order('created_at',{ascending:false}).limit(1),
+    db.from('study_plans').select('id, plan_steps(*)').eq('student_id',uid).order('created_at',{ascending:false}).limit(1)
+  ]);
+  const c = {uid, t:Date.now(), p};
+  HOME_CACHE = c;
+  p.then(r=>{ if(r.some(x=>x && x.error) && HOME_CACHE===c) HOME_CACHE=null; },
+         ()=>{ if(HOME_CACHE===c) HOME_CACHE=null; });
+  return p;
+}
+function homeInvalidate(){ HOME_CACHE = null; }
 async function renderHome(){
   const el = document.getElementById('v-home');
-  el.innerHTML = skel(4);
-  const [{data:sessions},{data:goals},{data:plans}] = await Promise.all([
-    db.from('sessions').select('*, tests(name,section)').eq('student_id',ME.id).not('finished_at','is',null).order('started_at'),
-    db.from('goals').select('*').eq('student_id',ME.id).order('created_at',{ascending:false}).limit(1),
-    db.from('study_plans').select('id, plan_steps(*)').eq('student_id',ME.id).order('created_at',{ascending:false}).limit(1)
-  ]);
+  const fresh = HOME_CACHE && HOME_CACHE.uid===ME.id && (Date.now()-HOME_CACHE.t) < 300000;
+  if(!fresh) el.innerHTML = skel(4);
+  const [{data:sessions},{data:goals},{data:plans}] = await (fresh ? HOME_CACHE.p : homeFetch(ME.id));
   const ss = sessions||[];  window._smxSessions = ss;
   const goal = (goals||[])[0];
   const plan = (plans||[])[0];
@@ -4122,7 +4147,7 @@ async function saveProfile(){
     const dt=document.getElementById('psDate').value||null;
     if(document.getElementById('psGoal').value!==''){
       if(!(sc>=1 && sc<=36)) throw new Error('Target score must be between 1 and 36.');
-      const {error}=await db.from('goals').insert({student_id:ME.id, target_score:sc, target_date:dt});
+      const {error}=await db.from('goals').insert({student_id:ME.id, target_score:sc, target_date:dt}); homeInvalidate();
       if(error) throw error;
     }
     msg.textContent='Saved.'; renderNav(); toast('Profile saved');
@@ -4145,12 +4170,12 @@ async function saveGoal(){
   const score = parseInt(document.getElementById('goalScore').value);
   const date = document.getElementById('goalDate').value || null;
   if(!score || score<1 || score>36) return alert('Enter a target between 1 and 36');
-  await db.from('goals').insert({student_id:ME.id, target_score:score, target_date:date});
+  await db.from('goals').insert({student_id:ME.id, target_score:score, target_date:date}); homeInvalidate();
   toast('Goal saved');
   renderHome();
 }
 async function toggleStep(id, done){
-  await db.from('plan_steps').update({status: done?'done':'assigned', completed_at: done?new Date().toISOString():null}).eq('id', id);
+  await db.from('plan_steps').update({status: done?'done':'assigned', completed_at: done?new Date().toISOString():null}).eq('id', id); homeInvalidate();
   toast(done?'Step completed':'Step reopened');
 }
 
@@ -4541,6 +4566,7 @@ async function finishTest(timeExpired){
   document.getElementById('v-results').classList.remove('hidden');
   document.getElementById('v-results').innerHTML = '<div class="loading">Scoring and saving your results…</div>';
   try{
+    homeInvalidate();
     const {data:sess, error:e1} = await db.from('sessions').insert({
       student_id:ME.id, test_id:T.test.id, timed:T.timed, started_at:T.startedIso,
       finished_at:new Date().toISOString(), raw_correct:a.nCorrect, raw_total:a.total,
@@ -4561,6 +4587,7 @@ async function finishTest(timeExpired){
     await db.from('mastery_snapshots').insert(mastRows);
     const {data:plan} = await db.from('study_plans').insert({session_id:sess.id, student_id:ME.id}).select().single();
     if(plan) await db.from('plan_steps').insert(a.plan.map((p,i)=>({plan_id:plan.id, position:i+1, kind:p.kind, title:p.title, description:p.desc, skill:p.skill||null})));
+    homeInvalidate();
     renderReport(a, {name:T.test.name, student:ME.full_name||ME.email});
   }catch(e){
     renderReport(a, {name:T.test.name, student:ME.full_name||ME.email});
@@ -4715,17 +4742,16 @@ async function startConceptPractice(conceptNo, skillKey, mode, subRecipe, sectio
   const T_RECIPES = section === 'english' ? 'english_recipes'
                : section === 'reading' ? 'reading_recipes'
                : section === 'science' ? 'science_recipes' : 'math_recipes';
-  let items = null;
-  try{
-    const {data} = await db.from(T_ITEMS).select('*').eq('concept_no', conceptNo).eq('is_servable', true);
-    items = data;
-  }catch(_){ items = null; }
+  // SPEED: items and the concept label in one parallel wave
+  const soft = q => Promise.resolve(q).then(r=>r, e=>({data:null, error:e}));
+  const [ir, lr] = await Promise.all([
+    soft(db.from(T_ITEMS).select('*').eq('concept_no', conceptNo).eq('is_servable', true)),
+    soft(db.from(T_RECIPES).select('concept_name').eq('concept_no', conceptNo).limit(1).maybeSingle())
+  ]);
+  const items = ir.data;
   if(!items || !items.length) return false;
   let label = skillKey;
-  try{
-    const {data:r} = await db.from(T_RECIPES).select('concept_name').eq('concept_no', conceptNo).limit(1).maybeSingle();
-    if(r && r.concept_name) label = r.concept_name;
-  }catch(_){}
+  if(lr.data && lr.data.concept_name) label = lr.data.concept_name;
   // sub-bank picker: grouped topics (e.g. all shifts together), or everything
   if(SUBBANKS[conceptNo] && subRecipe === undefined){
     const groups = SUBBANKS[conceptNo];
@@ -5048,7 +5074,7 @@ const myFold = foldOf(round[k]);
   }
   let sessionId = null;
   try{
-    const {data:sess} = await db.from('practice_sessions').insert({student_id:ME.id, skill:label, total:Math.min(10,pool.length)}).select().single();
+    const {data:sess} = await db.from('practice_sessions').insert({student_id:ME.id, skill:label, total:Math.min(10,pool.length)}).select('id').single();
     sessionId = sess ? sess.id : null;
   }catch(_){}
   const target = mode==='careless' ? Math.min(6, pool.length) : Math.min(10, pool.length);
@@ -5828,6 +5854,7 @@ function adaptMathItem(r, skill){
   [r.rationale_1,r.rationale_2,r.rationale_3,r.rationale_4].forEach((t,i)=>{ if(t) q._rats[LETTERS[i]]='You '+t+'.'; });
   return q;
 }
+let DRILL_MAP = {};   // skill -> {drill_topic, concept_no} | null, cached per session
 async function startPractice(skill, mode){
   mode = PMODE_LABEL[mode] ? mode : 'content';
   if(PR && PR.qTimerId){ clearInterval(PR.qTimerId); PR.qTimerId=null; }
@@ -5851,7 +5878,8 @@ async function startPractice(skill, mode){
     if(await startConceptPractice(parseInt(smMatch[1],10), origSkill, mode, undefined, 'science')) return;
   }
   try{
-    const {data:m} = await db.from('skill_drill_map').select('*').eq('skill', skill).maybeSingle();
+    if(!(skill in DRILL_MAP)){ const {data, error} = await db.from('skill_drill_map').select('drill_topic,concept_no').eq('skill', skill).maybeSingle(); if(error) throw error; DRILL_MAP[skill] = data || null; }
+    const m = DRILL_MAP[skill];
     if(m && m.drill_topic) topic = m.drill_topic;
     if(m && m.concept_no!=null) conceptNo = m.concept_no;
   }catch(_){}
@@ -5869,7 +5897,7 @@ async function startPractice(skill, mode){
   const pool = qs.sort(()=>Math.random()-0.5);
   let sessionId = null;
   try{
-    const {data:sess} = await db.from('practice_sessions').insert({student_id:ME.id, skill, total:Math.min(10,pool.length)}).select().single();
+    const {data:sess} = await db.from('practice_sessions').insert({student_id:ME.id, skill, total:Math.min(10,pool.length)}).select('id').single();
     sessionId = sess ? sess.id : null;
   }catch(_){}
   const target = mode==='careless' ? Math.min(6, pool.length) : Math.min(10, pool.length);
@@ -6938,14 +6966,24 @@ const LIB_CODE = {NUM:'Number & Quantity',ALG:'Algebra',FUN:'Functions',GEO:'Geo
 function libLsKey(){ return 'sm_stars_' + ((ME && ME.id) || 'anon'); }
 async function libLoad(){
   if(LIB) return LIB;
-  let rows = null;
-  try{
-    const {data} = await db.from('concepts')
-      .select('concept_id,concept_no,name,category,q_per_form')
-      .eq('section','math').order('concept_no');
-    if(data && data.length) rows = data;
-  }catch(_){}
-  if(!rows){
+  // SPEED: one catalogue query for all four sections + every side table in a
+  // single parallel wave (was ~11 serial calls). Each piece still fails soft.
+  const soft = q => Promise.resolve(q).then(r=>r, e=>({data:null, error:e}));
+  const COLS = 'section,concept_id,concept_no,name,category,q_per_form';
+  const [cat, er, rr, sr, cv, sh, st] = await Promise.all([
+    soft(db.from('concepts').select(COLS).in('section',['math','english','reading','science']).order('concept_no')),
+    soft(db.from('english_recipes').select('concept_no')),
+    soft(db.from('reading_recipes').select('concept_no')),
+    soft(db.from('science_recipes').select('concept_no')),
+    soft(db.from('concept_video').select('concept_id,shoot_no')),
+    soft(db.from('shoots').select('shoot_no,video_url')),
+    (ME && ME.id) ? soft(db.from('concept_stars').select('concept_no,section').eq('student_id', ME.id))
+                  : Promise.resolve({data:null, error:'anon'})
+  ]);
+  const all = (!cat.error && cat.data) ? cat.data : [];
+  const bySec = sec => all.filter(r=>r.section===sec);
+  let rows = bySec('math');
+  if(!rows.length){
     // the catalogue table is not readable — fall back to the recipes the banks
     // themselves installed, which every student can already read
     try{
@@ -6958,56 +6996,22 @@ async function libLoad(){
     }catch(_){ rows = []; }
   }
   LIB = rows;
-  // which concepts have a filmed, uploaded lesson — for the ▶ badge only; the
-  // overlay re-checks properly when opened. Failure here just means no badges.
-  try{
-    const [{data:cv},{data:sh}] = await Promise.all([
-      db.from('concept_video').select('concept_id,shoot_no'),
-      db.from('shoots').select('shoot_no,video_url')]);
-    const up = {}; (sh||[]).forEach(x=>{ if(x.video_url) up[x.shoot_no]=true; });
-    LIBV = {}; (cv||[]).forEach(x=>{ if(up[x.shoot_no]) LIBV[x.concept_id]=true; });
-  }catch(_){ LIBV = null; }
-  // the English catalogue and which of its concepts have live banks
-  try{
-    const {data} = await db.from('concepts')
-      .select('concept_id,concept_no,name,category,q_per_form')
-      .eq('section','english').order('concept_no');
-    ELIB = data || [];
-  }catch(_){ ELIB = []; }
-  try{
-    const {data} = await db.from('english_recipes').select('concept_no');
-    ELIVE = new Set((data||[]).map(r=>r.concept_no));
-  }catch(_){ ELIVE = new Set(); }
-  try{
-    const {data} = await db.from('concepts').select('*').eq('section','reading').order('concept_no');
-    RLIB = data || [];
-  }catch(_){ RLIB = []; }
-  try{
-    const {data} = await db.from('reading_recipes').select('concept_no');
-    RLIVE = new Set((data||[]).map(r=>r.concept_no));
-  }catch(_){ RLIVE = new Set(); }
-  try{
-    const {data} = await db.from('concepts').select('*').eq('section','science').order('concept_no');
-    SLIB = data || [];
-  }catch(_){ SLIB = []; }
-  try{
-    const {data} = await db.from('science_recipes').select('concept_no');
-    SLIVE = new Set((data||[]).map(r=>r.concept_no));
-  }catch(_){ SLIVE = new Set(); }
+  // which concepts have a filmed, uploaded lesson — for the ▶ badge only
+  if(!cv.error && !sh.error){
+    const up = {}; (sh.data||[]).forEach(x=>{ if(x.video_url) up[x.shoot_no]=true; });
+    LIBV = {}; (cv.data||[]).forEach(x=>{ if(up[x.shoot_no]) LIBV[x.concept_id]=true; });
+  } else LIBV = null;
+  ELIB = bySec('english'); RLIB = bySec('reading'); SLIB = bySec('science');
+  const live = r => new Set(((r && !r.error && r.data) || []).map(x=>x.concept_no));
+  ELIVE = live(er); RLIVE = live(rr); SLIVE = live(sr);
   // the student's own stars: the table when it exists, localStorage otherwise.
   // Keys are section-qualified ('math:5', 'english:1') because concept numbers
   // repeat across sections.
   LIB_STARS = new Set(); LIB_DB_STARS = false;
-  try{
-    if(ME && ME.id){
-      const {data, error} = await db.from('concept_stars')
-        .select('concept_no,section').eq('student_id', ME.id);
-      if(!error && data){
-        LIB_DB_STARS = true;
-        data.forEach(r=>LIB_STARS.add((r.section||'math')+':'+r.concept_no));
-      }
-    }
-  }catch(_){}
+  if(!st.error && st.data){
+    LIB_DB_STARS = true;
+    st.data.forEach(r=>LIB_STARS.add((r.section||'math')+':'+r.concept_no));
+  }
   if(!LIB_DB_STARS){
     try{ JSON.parse(localStorage.getItem(libLsKey())||'[]').forEach(n=>LIB_STARS.add(String(n).indexOf(':')<0 ? 'math:'+n : n)); }catch(_){}
   }
