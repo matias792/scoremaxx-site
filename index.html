@@ -1800,6 +1800,8 @@ function fitZoom(){
 window.addEventListener('resize', fitZoom);
 fitZoom();
 function esc(s){ return String(s??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+// stem as plain text for short previews: drops HTML (figures, tables, <style>) and \\n markers
+function stemText(s){ return String(s??'').replace(/<style[\s\S]*?<\/style>/gi,' ').replace(/<svg[\s\S]*?<\/svg>/gi,' [figure] ').replace(/<table[\s\S]*?<\/table>/gi,' [table] ').replace(/<[^>]+>/g,' ').replace(/&nbsp;/g,' ').replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&amp;/g,'&').replace(/\\n/g,' ').replace(/\s+/g,' ').trim(); }
 
 /* ScoreMaxx figure renderer — draws math_items.art_payload as inline SVG.
  *
@@ -4578,7 +4580,7 @@ function renderReport(a, meta){
   }).join('');
   const missCards = a.results.filter(x=>!x.correct).map(x=>
     '<details><summary><span>Q'+(x.i+1)+' · '+esc((x.skill||'').replace(/_/g,' '))+'</span><span class="pill '+PILL[x.miss.type]+'">'+x.miss.type+' Miss</span></summary>'+
-    '<div class="detbody"><p style="margin-bottom:8px">'+esc((x.stem||'').slice(0,220))+'…</p>'+
+    '<div class="detbody"><p style="margin-bottom:8px">'+esc(stemText(x.stem).slice(0,220))+'…</p>'+
     '<p><b>Answer:</b> '+(x.answer||'blank')+' · <b>Correct:</b> '+x.correctChoice+' · <b>Time:</b> '+x.time+'s · <b>Confidence:</b> '+(x.conf??'—')+'/5'+(x.torn.length?' · torn: '+x.torn.join('&'):'')+((x.changes?.length)?' · changed ×'+x.changes.length:'')+'</p>'+
     '<p style="margin-top:8px;color:var(--cyan)"><b>Diagnosis:</b> '+esc(x.miss.reason)+'</p></div></details>').join('')
     || '<p class="dim">No misses. Perfect section! 🎉</p>';
