@@ -4239,13 +4239,18 @@ function startTest(testId){
     document.getElementById('ptGo').focus();
   });
 }
+// Columns a student may read during a test (no answer key / trap reasons / explanations).
+const Q_TEST_COLS = 'id,section,passage_id,source_number,skill,sub_skill,difficulty,stem,underlined_text,answer_a,answer_b,answer_c,answer_d,image_url,underline_para,underline_occurrence,anchor_text,anchor_para';
+const Q_KEY_COLS = 'id,correct_choice,explanation,distractor_a_type,distractor_a_reason,distractor_b_type,distractor_b_reason,distractor_c_type,distractor_c_reason,distractor_d_type,distractor_d_reason';
+function mergeKey(key){ const by={}; (key||[]).forEach(k=>{ if(k&&k.id) by[k.id]=k; }); T.questions.forEach(q=>{ if(by[q.id]) Object.assign(q, by[q.id]); }); }
+function fnMissing(e){ return !!e && (e.code==='PGRST202' || /Could not find the function|schema cache/i.test(e.message||'')); }
 async function startTestNow(testId){
   if(T && T.timerId){ clearInterval(T.timerId); T.timerId = null; }
   const test = TESTS.find(t=>t.id===testId);
   const timed = document.getElementById('timedBox')?.checked ?? true;
   document.getElementById('v-home').innerHTML = skel(3);
   // (orderByReading + anchors defined below)
-  const {data:tq, error} = await db.from('test_questions').select('position, questions(*, passages(id, body))').eq('test_id', testId).order('position');
+  const {data:tq, error} = await db.from('test_questions').select('position, questions('+Q_TEST_COLS+', passages(id, body))').eq('test_id', testId).order('position');
   if(error || !tq?.length){ alert('Could not load test: '+(error?.message||'no questions')); renderHome(); return; }
   let qs = tq.map(x=>x.questions);
   qs.sort((a,b)=>(a.source_number||0)-(b.source_number||0));   // present in question-number order
@@ -4559,48 +4564,80 @@ function buildPlan(skills, missTypes, avgSec){
 async function finishTest(timeExpired){
   if(T.submitting) return;              // guard: block double-submit
   const answered = T.rec.filter(r=>r.answer!==null).length;
-  if(!timeExpired && answered===0){
+  if(!timeExpired && answered===0 && !T.retrying){
     if(!confirm('You have not answered any questions yet. Submit a blank test anyway?')) return;
   }
-  T.submitting = true;
+  T.submitting = true; T.expired = !!timeExpired;
   stampTime(); T.enteredAt=null;
-  if(T.timerId) clearInterval(T.timerId);
-  const a = analyze(T, timeExpired);
+  if(T.timerId){ clearInterval(T.timerId); T.timerId=null; }
   document.getElementById('v-test').classList.add('hidden');
-  document.getElementById('v-results').classList.remove('hidden');
-  document.getElementById('v-results').innerHTML = '<div class="loading">Scoring and saving your results…</div>';
+  const out = document.getElementById('v-results');
+  out.classList.remove('hidden');
+  out.innerHTML = '<div class="loading">Scoring and saving your results…</div>';
+  const meta = {name:T.test.name, student:ME.full_name||ME.email};
+  const ans = T.questions.map((q,i)=>{ const r=T.rec[i]; return {question_id:q.id, position:i+1, answer:r.answer,
+    time_spent_sec:Math.round(r.time*10)/10, confidence:r.conf, torn_between:r.torn.slice(), change_log:r.changes}; });
+  homeInvalidate();
+  // SECURITY: the server scores the test and only then returns the answer key.
+  let srv = null;
   try{
-    homeInvalidate();
-    const {data:sess, error:e1} = await db.from('sessions').insert({
-      student_id:ME.id, test_id:T.test.id, timed:T.timed, started_at:T.startedIso,
-      finished_at:new Date().toISOString(), raw_correct:a.nCorrect, raw_total:a.total,
-      est_score:a.curScore, predicted_score:a.predScore
-    }).select().single();
-    if(e1) throw e1;
-    const respRows = a.results.map((x,i)=>({
-      session_id:sess.id, question_id:x.qid, position:i+1, answer:x.answer, correct:x.correct,
-      time_spent_sec:x.time, confidence:x.conf, torn_between:x.torn, change_log:x.changes,
-      miss_type:x.miss?x.miss.type:null, miss_reason:x.miss?x.miss.reason:null, fragile:x.fragile
-    }));
-    const {error:e2} = await db.from('responses').insert(respRows);
-    if(e2) throw e2;
-    const mastRows = Object.entries(a.skills).map(([k,s])=>({
-      student_id:ME.id, session_id:sess.id, section:T.test.section, skill:k,
-      mastery:s.mastery, correct:s.correct, total:s.total
-    }));
-    await db.from('mastery_snapshots').insert(mastRows);
-    const {data:plan} = await db.from('study_plans').insert({session_id:sess.id, student_id:ME.id}).select().single();
+    const {data, error} = await db.rpc('submit_test', {p_test_id:T.test.id, p_timed:T.timed, p_started_at:T.startedIso, p_answers:ans});
+    if(error && !fnMissing(error)) throw error;
+    if(!error){ srv = data; mergeKey(srv.key); }
+    else {   // older database without submit_test: fetch the key the old way
+      const {data:key, error:ek} = await db.from('questions').select(Q_KEY_COLS).in('id', T.questions.map(q=>q.id));
+      if(ek) throw ek;
+      mergeKey(key);
+    }
+  }catch(e){
+    T.submitting = false; T.retrying = true;
+    out.innerHTML = '<div class="card" style="border-color:var(--bad)"><h2>We couldn’t submit your test</h2>'
+      +'<p class="dim">Your answers are safe on this page. Check your connection, then try again.</p>'
+      +'<p class="dim" style="margin-top:6px">'+esc(describeError(e))+'</p>'
+      +'<div class="row" style="margin-top:14px"><button class="btn" onclick="finishTest(T.expired)">Try again</button></div></div>';
+    return;
+  }
+  const a = analyze(T, timeExpired);
+  if(srv){   // the server's numbers are the official ones
+    a.nCorrect = srv.raw_correct; a.total = srv.raw_total; a.curScore = srv.est_score;
+    if(a.predScore < a.curScore) a.predScore = a.curScore;
+  }
+  try{
+    let sid;
+    if(srv){
+      sid = srv.session_id;
+      const misses = a.results.filter(x=>x.miss).map(x=>({position:x.i+1, miss_type:x.miss.type, miss_reason:x.miss.reason}));
+      const {error:ea} = await db.rpc('save_test_analysis', {p_session_id:sid, p_predicted:a.predScore, p_misses:misses});
+      if(ea) throw ea;
+    } else {
+      const {data:sess, error:e1} = await db.from('sessions').insert({
+        student_id:ME.id, test_id:T.test.id, timed:T.timed, started_at:T.startedIso,
+        finished_at:new Date().toISOString(), raw_correct:a.nCorrect, raw_total:a.total,
+        est_score:a.curScore, predicted_score:a.predScore
+      }).select('id').single();
+      if(e1) throw e1;
+      sid = sess.id;
+      const respRows = a.results.map((x,i)=>({
+        session_id:sid, question_id:x.qid, position:i+1, answer:x.answer, correct:x.correct,
+        time_spent_sec:x.time, confidence:x.conf, torn_between:x.torn, change_log:x.changes,
+        miss_type:x.miss?x.miss.type:null, miss_reason:x.miss?x.miss.reason:null, fragile:x.fragile
+      }));
+      const {error:e2} = await db.from('responses').insert(respRows);
+      if(e2) throw e2;
+      await db.from('mastery_snapshots').insert(Object.entries(a.skills).map(([k,s])=>({
+        student_id:ME.id, session_id:sid, section:T.test.section, skill:k,
+        mastery:s.mastery, correct:s.correct, total:s.total })));
+    }
+    const {data:plan} = await db.from('study_plans').insert({session_id:sid, student_id:ME.id}).select().single();
     if(plan) await db.from('plan_steps').insert(a.plan.map((p,i)=>({plan_id:plan.id, position:i+1, kind:p.kind, title:p.title, description:p.desc, skill:p.skill||null})));
     homeInvalidate();
-    renderReport(a, {name:T.test.name, student:ME.full_name||ME.email});
+    renderReport(a, meta);
   }catch(e){
-    renderReport(a, {name:T.test.name, student:ME.full_name||ME.email});
-    document.getElementById('v-results').insertAdjacentHTML('afterbegin',
-      '<div class="card" style="border-color:var(--bad)"><b style="color:var(--bad)">Results shown but NOT saved:</b> <span class="dim">'+esc(e.message||e)+'</span></div>');
+    renderReport(a, meta);
+    out.insertAdjacentHTML('afterbegin',
+      '<div class="card" style="border-color:var(--bad)"><b style="color:var(--bad)">Your score was saved, but part of your report was not:</b> <span class="dim">'+esc(e.message||e)+'</span></div>');
   }
 }
-
-// ---------- REPORT RENDER (live or from DB) ----------
 function renderReport(a, meta){
   const mt = Object.entries(a.missTypes).sort((x,y)=>y[1]-x[1]);
   const skillRows = Object.entries(a.skills).sort((x,y)=>x[1].mastery-y[1].mastery).map(([k,v])=>{
@@ -4638,13 +4675,17 @@ async function openSession(sessionId){
   document.getElementById('v-results').innerHTML=skel(3); go('results');
   const [{data:sess},{data:resp},{data:plans}] = await Promise.all([
     db.from('sessions').select('*, tests(name,section), profiles(full_name)').eq('id',sessionId).single(),
-    db.from('responses').select('*, questions(stem,skill,sub_skill,correct_choice)').eq('session_id',sessionId).order('position'),
+    db.from('responses').select('*, questions(stem,skill,sub_skill)').eq('session_id',sessionId).order('position'),
     db.from('study_plans').select('plan_steps(*)').eq('session_id',sessionId)
   ]);
   if(!sess||!resp){ document.getElementById('v-results').innerHTML='<div class="card">Could not load session.</div>'; return; }
+  if(resp.some(r=>!r.correct_choice)){   // older rows (before answers stored their key): look it up if allowed
+    try{ const {data:k} = await db.from('questions').select('id,correct_choice').in('id', resp.map(r=>r.question_id));
+         const by={}; (k||[]).forEach(x=>by[x.id]=x.correct_choice); resp.forEach(r=>{ if(!r.correct_choice) r.correct_choice=by[r.question_id]; }); }catch(_){}
+  }
   const results = resp.map(r=>({
     i:r.position-1, skill:r.questions?.skill, sub_skill:r.questions?.sub_skill, correct:r.correct,
-    answer:r.answer, correctChoice:r.questions?.correct_choice, time:Number(r.time_spent_sec||0),
+    answer:r.answer, correctChoice:r.correct_choice||null, time:Number(r.time_spent_sec||0),
     conf:r.confidence, torn:r.torn_between||[], changes:r.change_log||[], fragile:r.fragile,
     stem:r.questions?.stem, miss: r.miss_type?{type:r.miss_type, reason:r.miss_reason}:null
   }));
