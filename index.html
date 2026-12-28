@@ -1346,10 +1346,42 @@ body.mview header{margin-left:-12px;margin-right:-12px;padding-left:12px;padding
 body.light .ptitle{color:var(--text)} body.light .uq{color:#5b3fe0} body.light .uq-active{color:#0b6577}
 /* ACCESSIBILITY: visible keyboard focus */
 [data-kb]:focus-visible, button:focus-visible, a:focus-visible, summary:focus-visible, select:focus-visible{outline:2px solid #9B84FF;outline-offset:2px}
+
+/* AI hint coach (practice only) */
+.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+#hintDock{position:fixed;right:20px;bottom:20px;z-index:40;display:flex;flex-direction:column;align-items:flex-end;gap:10px}
+.hint-fab{display:inline-flex;align-items:center;gap:7px;padding:10px 16px;border-radius:999px;background:var(--panel2);color:var(--text);border:1px solid var(--acc-line);font-size:13px;box-shadow:0 6px 18px rgba(0,0,0,.35)}
+.hint-fab:hover{border-color:var(--acc2)}
+.hint-panel{width:340px;max-width:calc(100vw - 32px);height:420px;max-height:calc(100vh - 110px);display:flex;flex-direction:column;background:var(--panel);border:1px solid var(--line-strong);border-radius:14px;box-shadow:0 12px 32px rgba(0,0,0,.45);overflow:hidden}
+.hint-head{display:flex;align-items:center;justify-content:space-between;padding:10px 12px;border-bottom:1px solid var(--line);font-size:13px;font-weight:600}
+.hint-log{flex:1;overflow-y:auto;padding:12px;display:flex;flex-direction:column;gap:8px;font-size:13px;line-height:1.5}
+.hint-msg{max-width:88%;padding:7px 10px;border-radius:10px;white-space:pre-wrap;word-wrap:break-word}
+.hint-msg.me{align-self:flex-end;background:var(--acc-dim);color:var(--text)}
+.hint-msg.coach{align-self:flex-start;background:var(--panel2);border:1px solid var(--line);color:var(--soft)}
+.hint-form{display:flex;gap:6px;padding:10px;border-top:1px solid var(--line)}
+.hint-form input{flex:1;min-width:0;padding:9px 11px;font-size:13px}
+.hint-form button{padding:9px 14px;font-size:13px}
+body.light .hint-fab{background:#fff;color:#20304f;box-shadow:0 6px 18px rgba(28,44,90,.15)}
+body.light .hint-panel{background:#fff;box-shadow:0 12px 32px rgba(28,44,90,.18)}
+@media print{#hintDock{display:none!important}}
 </style>
 </head>
 <body>
 <div class="wrap">
+
+<div id="hintDock" class="hidden">
+  <div id="hintPanel" class="hint-panel hidden" role="dialog" aria-label="Study coach">
+    <div class="hint-head"><span>Study coach <span id="hintLeft" class="dim" style="font-weight:400;font-size:11px;margin-left:6px"></span></span>
+      <button class="btn2" style="padding:4px 9px;font-size:12px" aria-label="Close the study coach" onclick="hintToggle(false)">✕</button></div>
+    <div id="hintLog" class="hint-log" aria-live="polite"></div>
+    <form class="hint-form" onsubmit="hintSend(event)">
+      <label class="sr-only" for="hintIn">Ask the study coach about this question</label>
+      <input id="hintIn" maxlength="500" autocomplete="off" placeholder="Ask about this question…">
+      <button class="btn" id="hintSendBtn" type="submit">Send</button>
+    </form>
+  </div>
+  <button id="hintBtn" class="hint-fab" aria-expanded="false" aria-controls="hintPanel" onclick="hintToggle()">💡 Need a hint?</button>
+</div>
 <div id="toastBox"></div>
 <header>
   <div class="logo">Score<span>Maxx</span> AI</div>
@@ -1781,6 +1813,7 @@ function go(v){
   }
   if(v!=='practice' && PR && PR.qTimerId){ clearInterval(PR.qTimerId); PR.qTimerId=null; }
   ['landing','auth','paywall','home','test','results','tutor','plans','practice','library'].forEach(x=>document.getElementById('v-'+x).classList.toggle('hidden', x!==v));
+  if(typeof hintSync==='function') hintSync();
   document.querySelectorAll('.navlink[data-nav]').forEach(a=>a.classList.toggle('active', a.dataset.nav===v));
   fitZoom();
   window.scrollTo(0,0); }
@@ -6075,6 +6108,7 @@ function renderPQ(){
   h += '<div class="row" style="justify-content:space-between"><span class="row" style="gap:8px"><button class="btn2" onclick="openLearn(PR.skill)">Learn</button><button class="btn2" onclick="if(confirm(\'Start over with a reshuffled bank? Current progress will be lost.\'))startPractice(PR.skill, PR.mode)">↻ Start fresh</button></span><button class="btn2" onclick="exitPractice()">Exit practice</button></div>';
   document.getElementById('v-practice').innerHTML = h;
   window.scrollTo(0,0);
+  if(typeof hintSync==='function') hintSync();
 }
 function pickP(L){
   if(PR.curAnswer!==null) return;
@@ -7028,6 +7062,66 @@ async function renderTutor(){
     .observe(document.documentElement, {childList:true, subtree:true, attributes:true, attributeFilter:['class']});
   fix();
 })();
+
+
+// ---------- AI HINT COACH (practice only; hints, never answers; 30/day) ----------
+let HINT = {qid:null, bank:null, open:false, busy:false};
+function hintBank(){ return (PR && PR.newBank) ? (PR.section || 'math') : 'legacy'; }
+function hintAdd(role, text){
+  const d = document.createElement('div');
+  d.className = 'hint-msg ' + (role==='me' ? 'me' : 'coach');
+  d.textContent = text;                       // never innerHTML: model output is untrusted
+  const log = document.getElementById('hintLog'); log.appendChild(d); log.scrollTop = log.scrollHeight;
+}
+function hintLeft(n){ const el=document.getElementById('hintLeft'); if(el && n!=null) el.textContent = n+' of 30 left today'; }
+function hintSync(){
+  const dock = document.getElementById('hintDock'); if(!dock) return;
+  const onPractice = !document.getElementById('v-practice').classList.contains('hidden') && PR && PR.cur;
+  dock.classList.toggle('hidden', !onPractice);
+  if(!onPractice){ hintToggle(false); return; }
+  const qid = String(PR.cur.id), bank = hintBank();
+  if(qid !== HINT.qid || bank !== HINT.bank){      // new question: fresh chat
+    HINT.qid = qid; HINT.bank = bank;
+    document.getElementById('hintLog').textContent = '';
+    hintAdd('coach', "Stuck? Tell me where you're stuck and I'll give you a hint. I won't give away the answer.");
+  }
+}
+async function hintToggle(force){
+  const open = (typeof force === 'boolean') ? force : !HINT.open;
+  HINT.open = open;
+  const panel = document.getElementById('hintPanel'), btn = document.getElementById('hintBtn');
+  if(!panel) return;
+  panel.classList.toggle('hidden', !open);
+  btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+  if(open){
+    setTimeout(()=>{ const i=document.getElementById('hintIn'); if(i) i.focus(); }, 30);
+    if(!HINT.countLoaded){
+      HINT.countLoaded = true;
+      try{ const {data} = await db.functions.invoke('hint-coach', {body:{bank:hintBank(), item_id:String(PR.cur.id), message:''}}); if(data) hintLeft(data.remaining); }catch(_){}
+    }
+  }
+}
+async function hintSend(e){
+  if(e) e.preventDefault();
+  if(HINT.busy || !PR || !PR.cur) return;
+  const inp = document.getElementById('hintIn');
+  const msg = (inp.value||'').trim();
+  if(!msg){ inp.focus(); return; }
+  inp.value = ''; hintAdd('me', msg);
+  HINT.busy = true;
+  const btn = document.getElementById('hintSendBtn'); btn.textContent = '…'; btn.setAttribute('aria-busy','true');
+  try{
+    const {data, error} = await db.functions.invoke('hint-coach', {body:{bank:hintBank(), item_id:String(PR.cur.id), message:msg}});
+    if(error || !data) throw error || new Error('no reply');
+    if(data.error) hintAdd('coach', data.error);
+    else { hintAdd('coach', data.reply); hintLeft(data.remaining); }
+  }catch(_){
+    hintAdd('coach', "Sorry, I couldn't connect. Try again in a moment.");
+  }finally{
+    HINT.busy = false; btn.textContent = 'Send'; btn.removeAttribute('aria-busy'); inp.focus();
+  }
+}
+document.addEventListener('keydown', e=>{ if(e.key==='Escape' && HINT.open) hintToggle(false); });
 
 boot();
 
