@@ -1363,6 +1363,7 @@ body.light .ptitle{color:var(--text)} body.light .uq{color:#5b3fe0} body.light .
 .hint-form button{padding:9px 14px;font-size:13px}
 body.light .hint-fab{background:#fff;color:#20304f;box-shadow:0 6px 18px rgba(28,44,90,.15)}
 body.light .hint-panel{background:#fff;box-shadow:0 12px 32px rgba(28,44,90,.18)}
+#hintDock.hidden,#hintPanel.hidden{display:none!important}
 @media print{#hintDock{display:none!important}}
 </style>
 </head>
@@ -7076,7 +7077,8 @@ function hintAdd(role, text){
 function hintLeft(n){ const el=document.getElementById('hintLeft'); if(el && n!=null) el.textContent = n+' of 30 left today'; }
 function hintSync(){
   const dock = document.getElementById('hintDock'); if(!dock) return;
-  const onPractice = !document.getElementById('v-practice').classList.contains('hidden') && PR && PR.cur;
+  const pv = document.getElementById('v-practice');
+  const onPractice = !pv.classList.contains('hidden') && PR && PR.cur && !!pv.querySelector('.choice');
   dock.classList.toggle('hidden', !onPractice);
   if(!onPractice){ hintToggle(false); return; }
   const qid = String(PR.cur.id), bank = hintBank();
@@ -7122,6 +7124,9 @@ async function hintSend(e){
   }
 }
 document.addEventListener('keydown', e=>{ if(e.key==='Escape' && HINT.open) hintToggle(false); });
+(function(){ const pv = document.getElementById('v-practice'); if(!pv) return;
+  let q = false; new MutationObserver(()=>{ if(q) return; q = true; requestAnimationFrame(()=>{ q = false; hintSync(); }); })
+    .observe(pv, {childList:true, subtree:true, attributes:true, attributeFilter:['class']}); })();
 
 boot();
 
