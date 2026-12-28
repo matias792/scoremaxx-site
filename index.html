@@ -1150,7 +1150,13 @@ body.light header{background:rgba(244,245,249,.85)}
 body:has(#v-landing:not(.hidden)) header, body:has(#v-auth:not(.hidden)) header{display:none}
 .mainnav{display:flex;gap:4px;align-items:center;flex-wrap:wrap}
 .navlink{position:relative;padding:7px 13px;border-radius:9px;font-size:13.5px;font-weight:600;cursor:pointer;color:var(--dim);transition:color .14s,background-color .14s,box-shadow .14s;white-space:nowrap;user-select:none}
+.navlink[style*="--c"]{color:color-mix(in srgb,var(--c) 74%,#7f8899)}
+body.light .navlink[style*="--c"]{color:color-mix(in srgb,var(--c) 60%,#1f2638)}
+body.light a.link{color:#5b3fe0}
+body.light{--good:#16805c;--bad:#c1353a;--warn:#9a6210}
+body.light b[style*="color:var(--acc2)"]{color:#5b3fe0!important}
 .navlink:hover{color:var(--text);background:rgba(255,255,255,.05)}
+.navlink[style*="--c"]:hover{color:var(--c);background:color-mix(in srgb,var(--c) 8%,transparent)}
 body.light .navlink:hover{background:rgba(23,27,38,.06)}
 .navlink.active{color:var(--c,var(--acc2));background:color-mix(in srgb,var(--c,var(--acc)) 14%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--c,var(--acc)) 40%,transparent)}
 .avatarBtn{width:32px;height:32px;border-radius:50%;background:linear-gradient(150deg,var(--acc2),var(--acc));color:#fff;font-weight:700;font-size:13px;border:none;display:grid;place-items:center;flex-shrink:0}
@@ -4054,14 +4060,23 @@ async function renderHome(){
     +'</div>';
 
   // ---- trajectory + next-in-plan ----
-  let trajCard = '<div class="card"><div class="card-hd2"><h2 class="cardlabel">Score trajectory</h2>'
+  let trajCard = '<div class="card" style="display:flex;flex-direction:column"><div class="card-hd2"><h2 class="cardlabel">Score trajectory</h2>'
     +'<span class="lgd">'+SECTS.map(sec=>'<span><i style="background:'+SCOL[sec]+'"></i>'+SLABEL[sec]+'</span>').join('')+'</span></div>';
   if(ss.length){
-    trajCard += '<div class="trajrow">'+ss.slice(-10).map(s=>{
+    // TO SCALE: every bar is exactly score/36 of the same scale box; dashed line = 36
+    trajCard += '<div class="trajrow" style="flex:1;height:auto;min-height:170px;position:relative;align-items:stretch">'
+      +'<span class="dim" style="position:absolute;right:0;top:15px;font-size:10px">36</span>'
+      +ss.slice(-10).map(s=>{
       const sec = s.tests && s.tests.section;
       const c = SCOL[sec] || 'var(--acc)';
-      const bh = Math.max(8, (s.est_score/36)*100);
-      return '<div class="trajcol"><b style="font-size:13px">'+s.est_score+'</b><div class="trajbar" style="height:'+bh+'%;background:'+c+';box-shadow:0 0 16px -3px '+c+', 0 0 5px -1px '+c+'"></div><span class="dim" style="font-size:10px">'+esc(SLABEL[sec]||'').slice(0,7)+'<br>'+s.started_at.slice(5,10)+'</span></div>';
+      const v = Math.max(0, Math.min(36, Number(s.est_score)||0));
+      const pct = (v/36)*100;
+      return '<div class="trajcol" style="justify-content:stretch">'
+        +'<div style="flex:1;width:100%;padding-top:20px;box-sizing:border-box;display:flex">'
+        +'<div class="trajscale" style="position:relative;flex:1;display:flex;align-items:flex-end;justify-content:center;border-top:1px dashed var(--line)">'
+        +'<div class="trajbar" title="'+v+' of 36" style="position:relative;height:'+pct+'%;min-height:3px;background:'+c+';box-shadow:0 0 16px -3px '+c+', 0 0 5px -1px '+c+'">'
+        +'<b style="position:absolute;top:-19px;left:50%;transform:translateX(-50%);font-size:13px;white-space:nowrap">'+v+'</b></div></div></div>'
+        +'<span class="dim" style="font-size:10px;text-align:center">'+esc(SLABEL[sec]||'').slice(0,7)+'<br>'+s.started_at.slice(5,10)+'</span></div>';
     }).join('')+'</div>';
   } else trajCard += '<p class="dim">Your scores chart themselves here after your first test.</p>';
   trajCard += '</div>';
